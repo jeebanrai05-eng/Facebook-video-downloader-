@@ -30,31 +30,51 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Decode Release Keystore (matches app/build.gradle.kts)
+      - name: Decode & Align Release Keystore Secrets
+        id: signing
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
+          KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
+          ALIAS="${RELEASE_KEY_ALIAS:-upload}"
+          STORE_PASS="${RELEASE_STORE_PASSWORD:-android_upload_fallback}"
+          KEY_PASS="${RELEASE_KEY_PASSWORD:-$STORE_PASS}"
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            # app/build.gradle.kts uses keyAlias = "upload". Map custom RELEASE_KEY_ALIAS in CI workspace if different.
+            if [ "$ALIAS" != "upload" ]; then
+              keytool -changealias \
+                -keystore "$KEYSTORE_FILE" \
+                -alias "$ALIAS" \
+                -destalias "upload" \
+                -storepass "$STORE_PASS" \
+                -keypass "$KEY_PASS"
+            fi
           else
-            echo "WARNING: KEYSTORE_BASE64 secret missing. Generating ephemeral upload keystore for verification."
+            echo "WARNING: RELEASE_KEYSTORE_BASE64 secret missing. Generating ephemeral upload keystore for CI verification."
             keytool -genkeypair -v \
-              -keystore "${{ github.workspace }}/my-upload-key.jks" \
+              -keystore "$KEYSTORE_FILE" \
               -storetype PKCS12 \
-              -alias upload \
+              -alias "upload" \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -storepass "${{ secrets.STORE_PASSWORD || 'android_upload_fallback' }}" \
-              -keypass "${{ secrets.KEY_PASSWORD || 'android_upload_fallback' }}" \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
               -dname "CN=Facebook Downloader Pro, OU=Mobile, O=AIStudio, C=NP"
           fi
 
+          echo "::add-mask::$STORE_PASS"
+          echo "::add-mask::$KEY_PASS"
+          echo "STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+
       - name: Run Unit Tests & Build Signed Release APK/AAB
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'android_upload_fallback' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'android_upload_fallback' }}
         run: |
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
