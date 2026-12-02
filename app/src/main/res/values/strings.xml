@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Facebook Downloader Pro</string>
+    <string name="nav_downloader">Downloader</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_editor">Editor</string>
+    <string name="nav_diagnostics">System</string>
+    <string name="hero_subtitle">Ultra 4K/8K HDR+ • Original Bitstream</string>
+    <string name="url_input_hint">Paste Facebook video, Reel, or stream URL</string>
+    <string name="btn_paste">Paste</string>
+    <string name="btn_analyze">Analyze</string>
+    <string name="btn_fb_browser">Web Browser</string>
+    <string name="btn_pick_video">Device Video</string>
+    <string name="btn_download_now">Download Original</string>
+    <string name="download_channel_name">Video Downloads</string>
+    <string name="download_channel_desc">Shows live download progress, speed, and completion status.</string>
+</resources>

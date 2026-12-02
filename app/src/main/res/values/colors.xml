@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="light_canvas">#FFF5F7FB</color>
+    <color name="amoled_black">#FF000000</color>
+    <color name="launcher_bg">#FF0A1022</color>
+</resources>

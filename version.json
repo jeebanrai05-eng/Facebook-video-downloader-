@@ -1,0 +1,18 @@
+{
+  "applicationId": "com.aistudio.facebookdownloader.pro",
+  "versionCode": 2,
+  "versionName": "1.0.1",
+  "tag": "v1.0.1",
+  "minSdk": 26,
+  "apkName": "FacebookDownloaderPro-v1.0.1-release.apk",
+  "downloadUrl": "https://github.com/jeebanrai05/FacebookDownloaderPro/releases/download/v1.0.1/FacebookDownloaderPro-v1.0.1-release.apk",
+  "releasePageUrl": "https://github.com/jeebanrai05/FacebookDownloaderPro/releases/tag/v1.0.1",
+  "sha256": "",
+  "signingKeyAlias": "upload",
+  "publishedAt": "2026-12-02T15:25:00Z",
+  "releaseNotes": [
+    "Default Light Mode UI across all screens with optional Dark & System theme switcher.",
+    "Added GitHub version.json self-update checker with SHA-256 and signing fingerprint display.",
+    "Added GitHub Actions generate-keystore.yml and release.yml matching upload signing keys for v1.0.1."
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Facebook Downloader Pro",
+  "description": "Ultra 4K/8K HDR+ video downloader, analyzer, hardware-accelerated Media3 player, and lossless timeline trimmer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
