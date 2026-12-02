@@ -84,6 +84,7 @@ import com.example.ui.theme.FacebookDownloaderProTheme
 import com.example.ui.theme.LocalAppColors
 import com.example.update.RemoteVersionInfo
 import com.example.update.UpdateCheckState
+import com.example.update.UpdateDownloadState
 import com.example.update.UpdateNotifier
 
 object AppRoutes {
@@ -206,11 +207,23 @@ private fun FacebookDownloaderRoot(
     val editorState by viewModel.editorState.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
     val dismissedUpdateTag by viewModel.dismissedUpdateTag.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var manualUpdateSheetRemote by remember { mutableStateOf<RemoteVersionInfo?>(null) }
     var notificationsEnabled by remember { mutableStateOf(UpdateNotifier.hasNotificationPermission(context)) }
+    var pendingInstallApkPath by remember { mutableStateOf<String?>(null) }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apkPath = pendingInstallApkPath
+        if (apkPath != null && viewModel.canInstallPackages()) {
+            viewModel.installDownloadedApk(apkPath)
+        }
+        pendingInstallApkPath = null
+    }
 
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
@@ -536,6 +549,7 @@ private fun FacebookDownloaderRoot(
                             capabilities = viewModel.deviceCapabilities,
                             settings = engineSettings,
                             updateState = updateState,
+                            updateDownloadState = updateDownloadState,
                             updateNotificationsEnabled = notificationsEnabled,
                             onRequestUpdateNotifications = {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -549,7 +563,16 @@ private fun FacebookDownloaderRoot(
                             onThemeModeChange = viewModel::setThemeMode,
                             onCheckForUpdates = { viewModel.checkForUpdates() },
                             onOpenUpdateCenter = { remote -> manualUpdateSheetRemote = remote },
-                            onOpenUpdateDownload = viewModel::openUpdateDownload
+                            onStartInAppUpdate = { remote ->
+                                manualUpdateSheetRemote = remote
+                                viewModel.startInAppUpdate(remote)
+                            },
+                            onGrantInstallPermission = { apkPath ->
+                                pendingInstallApkPath = apkPath
+                                unknownSourcesLauncher.launch(viewModel.buildInstallPermissionIntent())
+                            },
+                            onInstallApk = viewModel::installDownloadedApk,
+                            onOpenAppInfo = { context.startActivity(viewModel.buildAppDetailsIntent()) }
                         )
                     }
 
@@ -584,17 +607,21 @@ private fun FacebookDownloaderRoot(
             currentVersionName = available?.currentVersionName ?: BuildConfig.VERSION_NAME,
             currentVersionCode = available?.currentVersionCode ?: BuildConfig.VERSION_CODE,
             remote = activeSheetRemote,
+            downloadState = updateDownloadState,
             onDismiss = {
                 manualUpdateSheetRemote = null
                 viewModel.dismissUpdateDialog(activeSheetRemote.tag)
             },
             onDownloadClick = {
-                viewModel.openUpdateDownload(activeSheetRemote)
-                manualUpdateSheetRemote = null
-                viewModel.dismissUpdateDialog(activeSheetRemote.tag)
+                viewModel.startInAppUpdate(activeSheetRemote)
             },
-            onOpenReleasePage = {
-                viewModel.openUpdateReleasePage(activeSheetRemote)
+            onGrantInstallPermission = { apkPath ->
+                pendingInstallApkPath = apkPath
+                unknownSourcesLauncher.launch(viewModel.buildInstallPermissionIntent())
+            },
+            onInstallApk = viewModel::installDownloadedApk,
+            onOpenAppInfo = {
+                context.startActivity(viewModel.buildAppDetailsIntent())
             }
         )
     }

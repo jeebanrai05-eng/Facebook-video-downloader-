@@ -37,6 +37,7 @@ import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.MonoTelemetryStyle
 import com.example.update.RemoteVersionInfo
 import com.example.update.UpdateCheckState
+import com.example.update.UpdateDownloadState
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -45,6 +46,7 @@ fun DiagnosticsScreen(
     capabilities: DeviceMediaCapabilities,
     settings: EngineSettings,
     updateState: UpdateCheckState,
+    updateDownloadState: UpdateDownloadState,
     updateNotificationsEnabled: Boolean,
     onRequestUpdateNotifications: () -> Unit,
     onMaxConcurrentChange: (Int) -> Unit,
@@ -54,7 +56,10 @@ fun DiagnosticsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateCenter: (RemoteVersionInfo) -> Unit,
-    onOpenUpdateDownload: (RemoteVersionInfo) -> Unit,
+    onStartInAppUpdate: (RemoteVersionInfo) -> Unit,
+    onGrantInstallPermission: (String) -> Unit,
+    onInstallApk: (String) -> Unit,
+    onOpenAppInfo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -76,11 +81,15 @@ fun DiagnosticsScreen(
 
         AutoUpdateCard(
             updateState = updateState,
+            updateDownloadState = updateDownloadState,
             notificationsEnabled = updateNotificationsEnabled,
             onRequestUpdateNotifications = onRequestUpdateNotifications,
             onCheckForUpdates = onCheckForUpdates,
             onOpenUpdateCenter = onOpenUpdateCenter,
-            onDownloadUpdate = onOpenUpdateDownload
+            onDownloadUpdate = onStartInAppUpdate,
+            onGrantInstallPermission = onGrantInstallPermission,
+            onInstallApk = onInstallApk,
+            onOpenAppInfo = onOpenAppInfo
         )
 
         // Appearance / Theme Switcher (Light Mode Default)

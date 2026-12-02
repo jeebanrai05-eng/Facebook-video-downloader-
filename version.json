@@ -1,19 +1,19 @@
 {
   "applicationId": "com.aistudio.facebookdownloader.pro",
-  "versionCode": 4,
-  "versionName": "1.0.3",
-  "tag": "v1.0.3",
+  "versionCode": 5,
+  "versionName": "1.0.4",
+  "tag": "v1.0.4",
   "minSdk": 26,
-  "apkName": "FacebookDownloaderPro-v1.0.3-release.apk",
+  "apkName": "FacebookDownloaderPro-v1.0.4-release.apk",
   "apkSizeBytes": 0,
-  "downloadUrl": "https://github.com/jeebanrai05-eng/Facebook-video-downloader/releases/download/v1.0.3/FacebookDownloaderPro-v1.0.3-release.apk",
-  "releasePageUrl": "https://github.com/jeebanrai05-eng/Facebook-video-downloader/releases/tag/v1.0.3",
+  "downloadUrl": "https://github.com/jeebanrai05-eng/Facebook-video-downloader/releases/download/v1.0.4/FacebookDownloaderPro-v1.0.4-release.apk",
+  "releasePageUrl": "https://github.com/jeebanrai05-eng/Facebook-video-downloader/releases/tag/v1.0.4",
   "sha256": "",
-  "publishedAt": "2026-12-02T19:45:00Z",
+  "publishedAt": "2026-12-02T20:30:00Z",
   "releaseNotes": [
-    "Added system update notifications so users are alerted immediately when new releases arrive.",
-    "Fixed Facebook link extraction so pasted links always download the exact requested video instead of suggested reels.",
-    "Fixed video poster thumbnails in Library & decoded HTML entities in titles cleanly.",
-    "Kept signing certificate keys strictly private."
+    "True in-app self-update: downloads and verifies signed release APKs directly inside the app without opening a browser.",
+    "Added pre-install signing certificate compatibility check to prevent package conflict errors.",
+    "Hardened CI release keystore decoding & alias alignment across GitHub Secrets.",
+    "Includes exact Facebook video link matching, HTML title decoding, and Library poster thumbnails."
   ]
 }

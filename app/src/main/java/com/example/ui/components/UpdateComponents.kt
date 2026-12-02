@@ -24,17 +24,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SecurityUpdateGood
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,15 +67,20 @@ import com.example.ui.theme.MonoTelemetryStyle
 import com.example.update.RemoteVersionInfo
 import com.example.update.UpdateCheckStage
 import com.example.update.UpdateCheckState
+import com.example.update.UpdateDownloadState
 
 @Composable
 fun AutoUpdateCard(
     updateState: UpdateCheckState,
+    updateDownloadState: UpdateDownloadState,
     notificationsEnabled: Boolean,
     onRequestUpdateNotifications: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateCenter: (RemoteVersionInfo) -> Unit,
     onDownloadUpdate: (RemoteVersionInfo) -> Unit,
+    onGrantInstallPermission: (String) -> Unit,
+    onInstallApk: (String) -> Unit,
+    onOpenAppInfo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -81,7 +88,9 @@ fun AutoUpdateCard(
 
     AmoledGlassCard(
         modifier = modifier.testTag("auto_update_card"),
-        highlightAccent = updateState is UpdateCheckState.UpdateAvailable || updateState is UpdateCheckState.Checking
+        highlightAccent = updateState is UpdateCheckState.UpdateAvailable ||
+            updateState is UpdateCheckState.Checking ||
+            updateDownloadState !is UpdateDownloadState.Idle
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -121,7 +130,7 @@ fun AutoUpdateCard(
                 }
             }
             TelemetryBadge(
-                text = if (notificationsEnabled) "ALERTS ON" else "AUTO DETECT",
+                text = if (notificationsEnabled) "ALERTS ON" else "IN-APP OTA",
                 accentColor = if (notificationsEnabled) accents.successAccent else accents.cyanAccent
             )
         }
@@ -183,8 +192,12 @@ fun AutoUpdateCard(
                 UpdateAvailableInlineCard(
                     currentVersionName = updateState.currentVersionName,
                     remote = updateState.remote,
+                    downloadState = updateDownloadState,
                     onOpenUpdateCenter = { onOpenUpdateCenter(updateState.remote) },
-                    onDownloadClick = { onDownloadUpdate(updateState.remote) }
+                    onDownloadClick = { onDownloadUpdate(updateState.remote) },
+                    onGrantInstallPermission = onGrantInstallPermission,
+                    onInstallApk = onInstallApk,
+                    onOpenAppInfo = onOpenAppInfo
                 )
             }
             is UpdateCheckState.Error -> {
@@ -220,7 +233,7 @@ fun AutoUpdateCard(
                 ) {
                     Icon(Icons.Default.CloudSync, contentDescription = null, tint = scheme.primary)
                     Text(
-                        text = "Automatically checks for new updates and sends a system notification when ready.",
+                        text = "Automatically checks, downloads, verifies, and installs updates right inside the app.",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant
                     )
@@ -232,7 +245,9 @@ fun AutoUpdateCard(
 
         OutlinedButton(
             onClick = onCheckForUpdates,
-            enabled = updateState !is UpdateCheckState.Checking,
+            enabled = updateState !is UpdateCheckState.Checking &&
+                updateDownloadState !is UpdateDownloadState.Downloading &&
+                updateDownloadState !is UpdateDownloadState.Verifying,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
@@ -338,8 +353,12 @@ private fun UpdateCheckingPanel(stage: UpdateCheckStage) {
 private fun UpdateAvailableInlineCard(
     currentVersionName: String,
     remote: RemoteVersionInfo,
+    downloadState: UpdateDownloadState,
     onOpenUpdateCenter: () -> Unit,
-    onDownloadClick: () -> Unit
+    onDownloadClick: () -> Unit,
+    onGrantInstallPermission: (String) -> Unit,
+    onInstallApk: (String) -> Unit,
+    onOpenAppInfo: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val accents = LocalAppColors.current
@@ -377,7 +396,7 @@ private fun UpdateAvailableInlineCard(
             TelemetryBadge("v$currentVersionName → v${remote.versionName}", accents.successAccent)
         }
 
-        if (remote.releaseNotes.isNotEmpty()) {
+        if (downloadState is UpdateDownloadState.Idle && remote.releaseNotes.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 remote.releaseNotes.take(3).forEach { note ->
                     Text(
@@ -391,31 +410,16 @@ private fun UpdateAvailableInlineCard(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = onDownloadClick,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("download_update_button"),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
-            ) {
-                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Download Release", fontWeight = FontWeight.Bold)
-            }
-            OutlinedButton(
-                onClick = onOpenUpdateCenter,
-                modifier = Modifier.height(48.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text("Details")
-            }
-        }
+        InAppUpdateDownloadSection(
+            remote = remote,
+            downloadState = downloadState,
+            onDownloadClick = onDownloadClick,
+            onGrantInstallPermission = onGrantInstallPermission,
+            onInstallApk = onInstallApk,
+            onOpenAppInfo = onOpenAppInfo,
+            secondaryActionLabel = "Details",
+            onSecondaryAction = onOpenUpdateCenter
+        )
     }
 }
 
@@ -425,9 +429,12 @@ fun UpdateReleaseSheet(
     currentVersionName: String,
     currentVersionCode: Int,
     remote: RemoteVersionInfo,
+    downloadState: UpdateDownloadState,
     onDismiss: () -> Unit,
     onDownloadClick: () -> Unit,
-    onOpenReleasePage: () -> Unit
+    onGrantInstallPermission: (String) -> Unit,
+    onInstallApk: (String) -> Unit,
+    onOpenAppInfo: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     val accents = LocalAppColors.current
@@ -464,7 +471,7 @@ fun UpdateReleaseSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFF4DE8FF), modifier = Modifier.size(20.dp))
-                        OverlayMediaPill("OFFICIAL RELEASE UPDATE", Color(0xFF4DE8FF))
+                        OverlayMediaPill("IN-APP SELF UPDATE", Color(0xFF4DE8FF))
                     }
                     Text(
                         text = "Facebook Downloader Pro v${remote.versionName}",
@@ -521,32 +528,317 @@ fun UpdateReleaseSheet(
                 }
             }
 
-            Button(
-                onClick = onDownloadClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("sheet_download_update_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
-            ) {
-                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Download Official Release v${remote.versionName}", fontWeight = FontWeight.Bold)
-            }
+            InAppUpdateDownloadSection(
+                remote = remote,
+                downloadState = downloadState,
+                onDownloadClick = onDownloadClick,
+                onGrantInstallPermission = onGrantInstallPermission,
+                onInstallApk = onInstallApk,
+                onOpenAppInfo = onOpenAppInfo,
+                secondaryActionLabel = null,
+                onSecondaryAction = null
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onOpenReleasePage) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("View Release Notes")
-                }
                 TextButton(onClick = onDismiss) {
-                    Text("Remind Later")
+                    Text(
+                        if (downloadState is UpdateDownloadState.Downloading || downloadState is UpdateDownloadState.Verifying) {
+                            "Minimize"
+                        } else {
+                            "Remind Later"
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InAppUpdateDownloadSection(
+    remote: RemoteVersionInfo,
+    downloadState: UpdateDownloadState,
+    onDownloadClick: () -> Unit,
+    onGrantInstallPermission: (String) -> Unit,
+    onInstallApk: (String) -> Unit,
+    onOpenAppInfo: () -> Unit,
+    secondaryActionLabel: String?,
+    onSecondaryAction: (() -> Unit)?
+) {
+    val scheme = MaterialTheme.colorScheme
+    val accents = LocalAppColors.current
+
+    when (downloadState) {
+        UpdateDownloadState.Idle -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onDownloadClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("download_update_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Update Now (v${remote.versionName})", fontWeight = FontWeight.Bold)
+                }
+                if (secondaryActionLabel != null && onSecondaryAction != null) {
+                    OutlinedButton(
+                        onClick = onSecondaryAction,
+                        modifier = Modifier.height(50.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(secondaryActionLabel)
+                    }
+                }
+            }
+        }
+
+        is UpdateDownloadState.Downloading -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(scheme.surfaceVariant)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Downloading v${remote.versionName} inside app...",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface
+                    )
+                    if (downloadState.totalBytes > 0L) {
+                        TelemetryBadge(
+                            text = "${(downloadState.progress * 100).toInt()}%",
+                            accentColor = accents.cyanAccent
+                        )
+                    }
+                }
+
+                SpectrumProgressBar(
+                    progress = downloadState.progress,
+                    indeterminate = downloadState.totalBytes <= 0L
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val downloadedLabel = FormatUtils.formatBytes(downloadState.downloadedBytes)
+                    val totalLabel = if (downloadState.totalBytes > 0L) {
+                        FormatUtils.formatBytes(downloadState.totalBytes)
+                    } else {
+                        "Streaming APK"
+                    }
+                    Text(
+                        text = "$downloadedLabel / $totalLabel",
+                        style = MonoTelemetryStyle,
+                        color = scheme.onSurfaceVariant
+                    )
+                    if (downloadState.speedBytesPerSec > 0L) {
+                        Text(
+                            text = FormatUtils.formatSpeedMbPerSec(downloadState.speedBytesPerSec),
+                            style = MonoTelemetryStyle,
+                            color = scheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        UpdateDownloadState.Verifying -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(scheme.surfaceVariant)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.SecurityUpdateGood, contentDescription = null, tint = scheme.primary)
+                    Text(
+                        text = "Verifying APK integrity & signing match...",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = scheme.onSurface
+                    )
+                }
+                SpectrumProgressBar(progress = 0.96f, indeterminate = true)
+            }
+        }
+
+        is UpdateDownloadState.NeedsInstallPermission -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(scheme.surfaceVariant)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Allow In-App Package Install",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = "Grant 'Install unknown apps' once for Facebook Downloader Pro so v${remote.versionName} installs directly without opening a browser.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = { onGrantInstallPermission(downloadState.apkFilePath) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("grant_install_permission_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Allow & Install v${remote.versionName}", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        is UpdateDownloadState.ReadyToInstall -> {
+            if (!downloadState.signingMatchesInstalled) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accents.errorAccent.copy(alpha = 0.10f))
+                        .border(1.dp, accents.errorAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = accents.errorAccent)
+                        Text(
+                            text = "Signing Certificate Mismatch Detected",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = accents.errorAccent
+                        )
+                    }
+                    Text(
+                        text = if (downloadState.isInstalledDebugSigned) {
+                            "The copy currently on your phone is a debug/test build, while this release APK is signed with your GitHub upload key. Uninstall the current build once so Android can install the signed release cleanly."
+                        } else {
+                            "This downloaded release APK is signed with a different certificate than the build currently on your phone. Uninstall the old build once in App Info before installing to avoid Android's package conflict error."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenAppInfo,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
+                        ) {
+                            Text("Open App Info", fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = { onInstallApk(downloadState.apkFilePath) },
+                            modifier = Modifier.height(46.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Install Anyway")
+                        }
+                    }
+                }
+            } else {
+                Button(
+                    onClick = { onInstallApk(downloadState.apkFilePath) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("install_downloaded_apk_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
+                ) {
+                    Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Install v${remote.versionName} Now", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        is UpdateDownloadState.InstallerLaunched -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accents.successAccent.copy(alpha = 0.11f))
+                    .border(1.dp, accents.successAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = accents.successAccent)
+                    Text(
+                        text = "Android Installer Ready",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = accents.successAccent
+                    )
+                }
+                Text(
+                    text = "Confirm the Android update prompt to complete upgrading to v${remote.versionName}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = { onInstallApk(downloadState.apkFilePath) },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Re-open Installer")
+                }
+            }
+        }
+
+        is UpdateDownloadState.Error -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accents.errorAccent.copy(alpha = 0.10f))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = downloadState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accents.errorAccent
+                )
+                Button(
+                    onClick = onDownloadClick,
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Retry In-App Update")
                 }
             }
         }

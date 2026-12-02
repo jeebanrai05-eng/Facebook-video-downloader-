@@ -1,4 +1,4 @@
-name: Build & Release APK (v1.0.3+)
+name: Build & Release APK (v1.0.4+)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.0.3)"
+        description: "Release tag (e.g. v1.0.4)"
         required: true
-        default: "v1.0.3"
+        default: "v1.0.4"
 
 permissions:
   contents: write
@@ -42,7 +42,7 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Decode & Align Release Keystore Secrets
+      - name: Decode & Verify Release Keystore Secrets
         id: signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -51,32 +51,37 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
         run: |
           KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
-          ALIAS="${RELEASE_KEY_ALIAS:-upload}"
-          STORE_PASS="${RELEASE_STORE_PASSWORD:-android_upload_fallback}"
-          KEY_PASS="${RELEASE_KEY_PASSWORD:-$STORE_PASS}"
+          RAW_B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]')
+          ALIAS=$(printf '%s' "$RELEASE_KEY_ALIAS" | tr -d '\r\n' | xargs)
+          STORE_PASS=$(printf '%s' "$RELEASE_STORE_PASSWORD" | tr -d '\r\n')
+          KEY_PASS=$(printf '%s' "${RELEASE_KEY_PASSWORD:-$STORE_PASS}" | tr -d '\r\n')
 
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
-            if [ "$ALIAS" != "upload" ]; then
-              keytool -changealias \
-                -keystore "$KEYSTORE_FILE" \
-                -alias "$ALIAS" \
-                -destalias "upload" \
-                -storepass "$STORE_PASS" \
-                -keypass "$KEY_PASS"
-            fi
+          if [ -z "$RAW_B64" ] || [ -z "$STORE_PASS" ]; then
+            echo "::error::Missing RELEASE_KEYSTORE_BASE64 or RELEASE_STORE_PASSWORD in GitHub Secrets. Refusing to sign with a mismatched fallback key."
+            exit 1
+          fi
+
+          printf '%s' "$RAW_B64" | base64 -d > "$KEYSTORE_FILE"
+
+          LIST_OUT=$(keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS")
+          if echo "$LIST_OUT" | grep -qiE "^upload,"; then
+            echo "Keystore contains expected alias 'upload'."
           else
-            echo "WARNING: RELEASE_KEYSTORE_BASE64 secret missing. Generating ephemeral upload keystore for CI verification."
-            keytool -genkeypair -v \
+            DETECTED_ALIAS="$ALIAS"
+            if [ -z "$DETECTED_ALIAS" ] || ! echo "$LIST_OUT" | grep -qiF "${DETECTED_ALIAS},"; then
+              DETECTED_ALIAS=$(echo "$LIST_OUT" | awk -F',' '/PrivateKeyEntry/{print $1; exit}' | xargs)
+            fi
+            if [ -z "$DETECTED_ALIAS" ]; then
+              echo "::error::No PrivateKeyEntry found inside RELEASE_KEYSTORE_BASE64."
+              exit 1
+            fi
+            echo "Aligning keystore alias '$DETECTED_ALIAS' -> 'upload' for Gradle signingConfig..."
+            keytool -changealias \
               -keystore "$KEYSTORE_FILE" \
-              -storetype PKCS12 \
-              -alias "upload" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
+              -alias "$DETECTED_ALIAS" \
+              -destalias "upload" \
               -storepass "$STORE_PASS" \
-              -keypass "$KEY_PASS" \
-              -dname "CN=Facebook Downloader Pro, OU=Mobile, O=AIStudio, C=NP"
+              -keypass "$KEY_PASS"
           fi
 
           echo "::add-mask::$STORE_PASS"
@@ -116,7 +121,7 @@ jobs:
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
 
           export TAG APK_OUT APK_SHA256 APK_SIZE REPO="${{ github.repository }}"
-          python3 -c 'import json, os; f=open("version.json","r",encoding="utf-8"); d=json.load(f); f.close(); repo=os.environ["REPO"]; tag=os.environ["TAG"]; apk=os.environ["APK_OUT"]; sha=os.environ["APK_SHA256"]; sz=int(os.environ.get("APK_SIZE","0")); d.update({"tag":tag,"versionName":tag.lstrip("v"),"apkName":apk,"apkSizeBytes":sz,"sha256":sha,"downloadUrl":f"https://github.com/{repo}/releases/download/{tag}/{apk}","releasePageUrl":f"https://github.com/{repo}/releases/tag/{tag}"}); f=open("version.json","w",encoding="utf-8"); json.dump(d,f,indent=2); f.close()'
+          python3 -c 'import json, os, re; gradle=open("app/build.gradle.kts","r",encoding="utf-8").read(); m=re.search(r"versionCode\s*=\s*(\d+)",gradle); vc=int(m.group(1)) if m else 5; f=open("version.json","r",encoding="utf-8"); d=json.load(f); f.close(); repo=os.environ["REPO"]; tag=os.environ["TAG"]; apk=os.environ["APK_OUT"]; sha=os.environ["APK_SHA256"]; sz=int(os.environ.get("APK_SIZE","0")); d.update({"versionCode":vc,"tag":tag,"versionName":tag.lstrip("v"),"apkName":apk,"apkSizeBytes":sz,"sha256":sha,"downloadUrl":f"https://github.com/{repo}/releases/download/{tag}/{apk}","releasePageUrl":f"https://github.com/{repo}/releases/tag/{tag}"}); f=open("version.json","w",encoding="utf-8"); json.dump(d,f,indent=2); f.close()'
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

@@ -3,13 +3,20 @@ package com.example.update
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.core.LocalMediaInspector
+import com.example.core.SigningInfoInspector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 data class RemoteVersionInfo(
@@ -52,11 +59,31 @@ sealed class UpdateCheckState {
     data class Error(val message: String) : UpdateCheckState()
 }
 
+sealed class UpdateDownloadState {
+    data object Idle : UpdateDownloadState()
+    data class Downloading(
+        val progress: Float,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val speedBytesPerSec: Long
+    ) : UpdateDownloadState()
+    data object Verifying : UpdateDownloadState()
+    data class NeedsInstallPermission(val apkFilePath: String) : UpdateDownloadState()
+    data class ReadyToInstall(
+        val apkFilePath: String,
+        val signingMatchesInstalled: Boolean,
+        val isInstalledDebugSigned: Boolean
+    ) : UpdateDownloadState()
+    data class InstallerLaunched(val apkFilePath: String) : UpdateDownloadState()
+    data class Error(val message: String) : UpdateDownloadState()
+}
+
 class AppUpdateChecker(
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 ) {
 
@@ -73,7 +100,7 @@ class AppUpdateChecker(
             val fromReleaseAsset = fetchJson("https://github.com/$repo/releases/latest/download/version.json")
                 ?.let { runCatching { parseVersionJson(it, repo) }.getOrNull() }
             if (fromReleaseAsset != null && isMatchingApp(fromReleaseAsset)) {
-                resolved = fromReleaseAsset
+                resolved = enrichWithLiveReleaseAssetIfNeeded(fromReleaseAsset, repo)
                 break
             }
 
@@ -87,7 +114,7 @@ class AppUpdateChecker(
             val fromMainBranch = fetchJson("https://raw.githubusercontent.com/$repo/main/version.json")
                 ?.let { runCatching { parseVersionJson(it, repo) }.getOrNull() }
             if (fromMainBranch != null && isMatchingApp(fromMainBranch)) {
-                resolved = fromMainBranch
+                resolved = enrichWithLiveReleaseAssetIfNeeded(fromMainBranch, repo)
                 break
             }
         }
@@ -118,6 +145,279 @@ class AppUpdateChecker(
         }
     }
 
+    suspend fun downloadAndVerifyUpdate(
+        context: Context,
+        remote: RemoteVersionInfo,
+        onState: (UpdateDownloadState) -> Unit
+    ): UpdateDownloadState = withContext(Dispatchers.IO) {
+        val updatesDir = File(context.filesDir, "updates").apply { mkdirs() }
+        // Keep storage tidy by removing old cached APKs
+        updatesDir.listFiles()?.forEach { existing ->
+            if (existing.name.endsWith(".apk") || existing.name.endsWith(".part")) {
+                existing.delete()
+            }
+        }
+
+        val resolvedRemote = enrichWithLiveReleaseAssetIfNeeded(remote, remote.detectedRepository)
+        val directUrls = buildList {
+            if (isDirectApkUrl(resolvedRemote.downloadUrl)) add(resolvedRemote.downloadUrl)
+            if (isDirectApkUrl(remote.downloadUrl) && remote.downloadUrl != resolvedRemote.downloadUrl) {
+                add(remote.downloadUrl)
+            }
+        }
+
+        if (directUrls.isEmpty()) {
+            val err = UpdateDownloadState.Error(
+                "No signed APK asset was attached to release ${remote.tag.ifBlank { "v${remote.versionName}" }} yet."
+            )
+            onState(err)
+            return@withContext err
+        }
+
+        val safeTag = resolvedRemote.tag.ifBlank { "v${resolvedRemote.versionName}" }
+            .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+        val partFile = File(updatesDir, "FacebookDownloaderPro-$safeTag.apk.part")
+        val finalApk = File(updatesDir, "FacebookDownloaderPro-$safeTag.apk")
+
+        var lastError = "Failed to download release APK."
+        var downloadedOk = false
+
+        for (apkUrl in directUrls) {
+            onState(
+                UpdateDownloadState.Downloading(
+                    progress = 0f,
+                    downloadedBytes = 0L,
+                    totalBytes = resolvedRemote.apkSizeBytes.coerceAtLeast(0L),
+                    speedBytesPerSec = 0L
+                )
+            )
+            val request = Request.Builder()
+                .url(apkUrl)
+                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                .header("User-Agent", "FacebookDownloaderPro/${BuildConfig.VERSION_NAME}")
+                .build()
+
+            val attemptResult = runCatching {
+                okHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        lastError = "Release server returned HTTP ${response.code}."
+                        return@use false
+                    }
+                    val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                    if (contentType.contains("text/html")) {
+                        lastError = "Release APK asset is still building or unavailable."
+                        return@use false
+                    }
+                    val body = response.body ?: run {
+                        lastError = "Empty response from release server."
+                        return@use false
+                    }
+                    val contentLength = body.contentLength().let {
+                        if (it > 0L) it else resolvedRemote.apkSizeBytes.coerceAtLeast(0L)
+                    }
+
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile).use { output ->
+                            val buffer = ByteArray(32 * 1024)
+                            var totalRead = 0L
+                            var windowBytes = 0L
+                            var windowStartNs = System.nanoTime()
+                            var lastEmitNs = windowStartNs
+                            var speedBps = 0L
+
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                if (totalRead == 0L && read >= 2) {
+                                    // Verify ZIP/APK magic bytes ('P','K') so an HTML page is never written as APK
+                                    if (buffer[0] != 0x50.toByte() || buffer[1] != 0x4B.toByte()) {
+                                        lastError = "Release file is not a valid Android APK package."
+                                        return@use false
+                                    }
+                                }
+                                output.write(buffer, 0, read)
+                                totalRead += read
+                                windowBytes += read
+
+                                val nowNs = System.nanoTime()
+                                val windowElapsedNs = nowNs - windowStartNs
+                                if (windowElapsedNs >= 350_000_000L) {
+                                    speedBps = (windowBytes * 1_000_000_000L) / windowElapsedNs
+                                    windowBytes = 0L
+                                    windowStartNs = nowNs
+                                }
+                                if (nowNs - lastEmitNs >= 120_000_000L || (contentLength > 0L && totalRead >= contentLength)) {
+                                    val progress = if (contentLength > 0L) {
+                                        (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
+                                    } else 0f
+                                    onState(
+                                        UpdateDownloadState.Downloading(
+                                            progress = progress,
+                                            downloadedBytes = totalRead,
+                                            totalBytes = contentLength,
+                                            speedBytesPerSec = speedBps
+                                        )
+                                    )
+                                    lastEmitNs = nowNs
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+                    partFile.exists() && partFile.length() > 1024L
+                }
+            }.getOrElse { err ->
+                lastError = err.localizedMessage ?: "Network error while downloading update."
+                false
+            }
+
+            if (attemptResult) {
+                downloadedOk = true
+                break
+            } else {
+                partFile.delete()
+            }
+        }
+
+        if (!downloadedOk) {
+            val err = UpdateDownloadState.Error(lastError)
+            onState(err)
+            return@withContext err
+        }
+
+        if (finalApk.exists()) finalApk.delete()
+        if (!partFile.renameTo(finalApk)) {
+            partFile.copyTo(finalApk, overwrite = true)
+            partFile.delete()
+        }
+
+        onState(UpdateDownloadState.Verifying)
+
+        if (resolvedRemote.sha256.isNotBlank()) {
+            val computedSha = LocalMediaInspector.computeFileSha256(finalApk)
+            if (computedSha == null || !computedSha.equals(resolvedRemote.sha256, ignoreCase = true)) {
+                finalApk.delete()
+                val err = UpdateDownloadState.Error(
+                    "Update verification failed: SHA-256 checksum mismatch."
+                )
+                onState(err)
+                return@withContext err
+            }
+        }
+
+        val compat = SigningInfoInspector.verifyArchiveCompatibility(context, finalApk.absolutePath)
+        if (!compat.packageMatches) {
+            finalApk.delete()
+            val err = UpdateDownloadState.Error(
+                compat.errorReason ?: "Update APK is incompatible with this app."
+            )
+            onState(err)
+            return@withContext err
+        }
+
+        if (!compat.signingMatches) {
+            val mismatchState = UpdateDownloadState.ReadyToInstall(
+                apkFilePath = finalApk.absolutePath,
+                signingMatchesInstalled = false,
+                isInstalledDebugSigned = compat.isInstalledDebugSigned
+            )
+            onState(mismatchState)
+            return@withContext mismatchState
+        }
+
+        if (!canInstallPackages(context)) {
+            val permState = UpdateDownloadState.NeedsInstallPermission(finalApk.absolutePath)
+            onState(permState)
+            return@withContext permState
+        }
+
+        val launched = launchApkInstaller(context, finalApk.absolutePath)
+        val resultState = if (launched) {
+            UpdateDownloadState.InstallerLaunched(finalApk.absolutePath)
+        } else {
+            UpdateDownloadState.ReadyToInstall(
+                apkFilePath = finalApk.absolutePath,
+                signingMatchesInstalled = true,
+                isInstalledDebugSigned = compat.isInstalledDebugSigned
+            )
+        }
+        onState(resultState)
+        resultState
+    }
+
+    fun canInstallPackages(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+    }
+
+    fun buildInstallPermissionIntent(context: Context): Intent {
+        return Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        )
+    }
+
+    fun buildAppDetailsIntent(context: Context): Intent {
+        return Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    fun launchApkInstaller(context: Context, apkFilePath: String): Boolean {
+        val file = File(apkFilePath)
+        if (!file.exists() || file.length() == 0L) return false
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun enrichWithLiveReleaseAssetIfNeeded(
+        info: RemoteVersionInfo,
+        repoSlug: String
+    ): RemoteVersionInfo {
+        val repo = repoSlug.ifBlank { info.detectedRepository }
+        if (repo.isBlank()) return info
+        val alreadyHasDirectApkAndSha = isDirectApkUrl(info.downloadUrl) &&
+            info.sha256.isNotBlank() &&
+            info.apkSizeBytes > 0L
+        if (alreadyHasDirectApkAndSha) return info
+
+        val tagEndpoint = if (info.tag.isNotBlank()) {
+            "https://api.github.com/repos/$repo/releases/tags/${info.tag}"
+        } else {
+            "https://api.github.com/repos/$repo/releases/latest"
+        }
+        val apiJson = fetchJson(tagEndpoint) ?: fetchJson("https://api.github.com/repos/$repo/releases/latest")
+        val apiParsed = apiJson?.let { runCatching { parseGitHubReleaseApi(it, repo) }.getOrNull() }
+            ?: return info
+
+        val resolvedUrl = if (isDirectApkUrl(apiParsed.downloadUrl)) apiParsed.downloadUrl else info.downloadUrl
+        return info.copy(
+            downloadUrl = resolvedUrl,
+            apkName = apiParsed.apkName.ifBlank { info.apkName },
+            apkSizeBytes = if (apiParsed.apkSizeBytes > 0L) apiParsed.apkSizeBytes else info.apkSizeBytes,
+            sha256 = info.sha256.ifBlank { apiParsed.sha256 },
+            detectedRepository = repo
+        )
+    }
+
     private fun resolveCandidateRepositories(): List<String> {
         val candidates = linkedSetOf<String>()
         val bakedRepo = BuildConfig.GITHUB_REPOSITORY.trim()
@@ -125,7 +425,6 @@ class AppUpdateChecker(
             candidates.add(bakedRepo)
         }
 
-        // Auto-discover active repository for publisher owner without hardcoded link inputs
         val owner = bakedRepo.substringBefore("/", "").ifBlank { DEFAULT_OWNER }
         val discovered = discoverOwnerRepositories(owner)
         candidates.addAll(discovered)
@@ -178,30 +477,10 @@ class AppUpdateChecker(
         return info.applicationId.isBlank() || info.applicationId == BuildConfig.APPLICATION_ID
     }
 
-    fun openReleaseDownload(context: Context, remote: RemoteVersionInfo): Boolean {
-        val target = listOf(remote.downloadUrl, remote.releasePageUrl)
-            .firstOrNull { it.startsWith("https://") }
-            ?: return false
-        return runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
-    }
-
-    fun openReleasePage(context: Context, remote: RemoteVersionInfo): Boolean {
-        val target = listOf(remote.releasePageUrl, remote.downloadUrl)
-            .firstOrNull { it.startsWith("https://") }
-            ?: return false
-        return runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+    private fun isDirectApkUrl(url: String): Boolean {
+        return url.startsWith("https://") &&
+            (url.substringBefore('?').endsWith(".apk", ignoreCase = true) ||
+                url.contains("/releases/download/", ignoreCase = true))
     }
 
     companion object {
@@ -262,7 +541,7 @@ class AppUpdateChecker(
             }
 
             val releasePage = json.optString("html_url", "")
-            if (apkDownloadUrl.isBlank() && releasePage.isBlank()) return null
+            if (apkDownloadUrl.isBlank()) return null
 
             val bodyLines = json.optString("body", "")
                 .lines()
@@ -277,8 +556,8 @@ class AppUpdateChecker(
                 tag = tag,
                 apkName = apkName.ifBlank { "FacebookDownloaderPro-$tag-release.apk" },
                 apkSizeBytes = apkSize,
-                downloadUrl = apkDownloadUrl.ifBlank { releasePage },
-                releasePageUrl = releasePage.ifBlank { apkDownloadUrl },
+                downloadUrl = apkDownloadUrl,
+                releasePageUrl = releasePage,
                 sha256 = digest,
                 signingKeyAlias = "upload",
                 publishedAt = json.optString("published_at", ""),

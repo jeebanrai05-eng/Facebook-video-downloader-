@@ -100,6 +100,7 @@ class DownloaderProTest {
         assertTrue(AppUpdateChecker.isUpdateAvailable(4, "1.0.3", 3, "1.0.2"))
         assertFalse(AppUpdateChecker.isUpdateAvailable(4, "1.0.3", 4, "1.0.3"))
         assertTrue(AppUpdateChecker.isUpdateAvailable(5, "1.0.4", 4, "1.0.3"))
+        assertFalse(AppUpdateChecker.isUpdateAvailable(5, "1.0.4", 5, "1.0.4"))
         assertTrue(AppUpdateChecker.isUpdateAvailable(0, "1.0.3", 3, "1.0.2"))
         assertFalse(AppUpdateChecker.isUpdateAvailable(2, "1.0.1", 3, "1.0.2"))
         assertTrue(AppUpdateChecker.compareSemver("v1.0.10", "v1.0.2") > 0)

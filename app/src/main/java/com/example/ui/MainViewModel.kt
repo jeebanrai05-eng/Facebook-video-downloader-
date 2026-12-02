@@ -19,6 +19,7 @@ import com.example.network.ExtractionResult
 import com.example.update.RemoteVersionInfo
 import com.example.update.UpdateCheckStage
 import com.example.update.UpdateCheckState
+import com.example.update.UpdateDownloadState
 import com.example.update.UpdateNotifier
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,11 +92,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateState = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
     val updateState: StateFlow<UpdateCheckState> = _updateState.asStateFlow()
 
+    private val _updateDownloadState = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
+    val updateDownloadState: StateFlow<UpdateDownloadState> = _updateDownloadState.asStateFlow()
+
     private val _dismissedUpdateTag = MutableStateFlow<String?>(null)
     val dismissedUpdateTag: StateFlow<String?> = _dismissedUpdateTag.asStateFlow()
 
     private var analysisJob: Job? = null
     private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -365,17 +370,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _dismissedUpdateTag.value = tag
     }
 
-    fun openUpdateDownload(remote: RemoteVersionInfo) {
-        if (!updateChecker.openReleaseDownload(app, remote)) {
-            _statusBanner.value = "Could not launch release download link."
+    fun startInAppUpdate(remote: RemoteVersionInfo) {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            updateChecker.downloadAndVerifyUpdate(app, remote) { state ->
+                _updateDownloadState.value = state
+            }
         }
     }
 
-    fun openUpdateReleasePage(remote: RemoteVersionInfo) {
-        if (!updateChecker.openReleasePage(app, remote)) {
-            _statusBanner.value = "Could not open release page."
+    fun installDownloadedApk(apkFilePath: String) {
+        if (!updateChecker.canInstallPackages(app)) {
+            _updateDownloadState.value = UpdateDownloadState.NeedsInstallPermission(apkFilePath)
+            return
+        }
+        if (updateChecker.launchApkInstaller(app, apkFilePath)) {
+            _updateDownloadState.value = UpdateDownloadState.InstallerLaunched(apkFilePath)
+        } else {
+            _statusBanner.value = "Could not start Android package installer."
         }
     }
+
+    fun buildInstallPermissionIntent() = updateChecker.buildInstallPermissionIntent(app)
+
+    fun buildAppDetailsIntent() = updateChecker.buildAppDetailsIntent(app)
+
+    fun canInstallPackages(): Boolean = updateChecker.canInstallPackages(app)
 
     fun setMaxConcurrentDownloads(count: Int) {
         viewModelScope.launch { preferencesRepository.setMaxConcurrentDownloads(count) }
