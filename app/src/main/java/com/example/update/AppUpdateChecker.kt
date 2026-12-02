@@ -429,6 +429,7 @@ class AppUpdateChecker(
         val discovered = discoverOwnerRepositories(owner)
         candidates.addAll(discovered)
 
+        candidates.add("$DEFAULT_OWNER/Facebook-video-downloader-")
         candidates.add("$DEFAULT_OWNER/Facebook-video-downloader")
         candidates.add("$DEFAULT_OWNER/Facebook-video-downloader-pro")
         candidates.add("$DEFAULT_OWNER/FacebookDownloaderPro")

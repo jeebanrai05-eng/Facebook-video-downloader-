@@ -45,19 +45,25 @@ jobs:
       - name: Decode & Verify Release Keystore Secrets
         id: signing
         env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RAW_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || vars.RELEASE_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 || secrets.KEYSTORE || secrets.UPLOAD_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 || secrets.SIGNING_KEY }}
+          RAW_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || vars.RELEASE_KEY_ALIAS || secrets.KEY_ALIAS || secrets.ALIAS || secrets.UPLOAD_KEY_ALIAS }}
+          RAW_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || vars.RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD || secrets.UPLOAD_KEY_PASSWORD }}
+          RAW_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD || vars.RELEASE_STORE_PASSWORD || secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.UPLOAD_STORE_PASSWORD }}
         run: |
           KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
-          RAW_B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]')
-          ALIAS=$(printf '%s' "$RELEASE_KEY_ALIAS" | tr -d '\r\n' | xargs)
-          STORE_PASS=$(printf '%s' "$RELEASE_STORE_PASSWORD" | tr -d '\r\n')
-          KEY_PASS=$(printf '%s' "${RELEASE_KEY_PASSWORD:-$STORE_PASS}" | tr -d '\r\n')
+          RAW_B64=$(printf '%s' "$RAW_KEYSTORE_B64" | tr -d '[:space:]')
+          ALIAS=$(printf '%s' "$RAW_KEY_ALIAS" | tr -d '\r\n' | xargs)
+          STORE_PASS=$(printf '%s' "${RAW_STORE_PASSWORD:-$RAW_KEY_PASSWORD}" | tr -d '\r\n')
+          KEY_PASS=$(printf '%s' "${RAW_KEY_PASSWORD:-$STORE_PASS}" | tr -d '\r\n')
+
+          echo "Checking secrets in repository: ${{ github.repository }}"
+          echo " - Keystore Base64 (RELEASE_KEYSTORE_BASE64 / KEYSTORE_BASE64) : $([ -n "$RAW_B64" ] && echo PRESENT || echo MISSING)"
+          echo " - Store Password  (RELEASE_STORE_PASSWORD / STORE_PASSWORD)   : $([ -n "$STORE_PASS" ] && echo PRESENT || echo MISSING)"
+          echo " - Key Password    (RELEASE_KEY_PASSWORD / KEY_PASSWORD)       : $([ -n "$KEY_PASS" ] && echo PRESENT || echo MISSING)"
+          echo " - Key Alias       (RELEASE_KEY_ALIAS / KEY_ALIAS)             : $([ -n "$ALIAS" ] && echo PRESENT || echo 'MISSING (defaults to upload)')"
 
           if [ -z "$RAW_B64" ] || [ -z "$STORE_PASS" ]; then
-            echo "::error::Missing RELEASE_KEYSTORE_BASE64 or RELEASE_STORE_PASSWORD in GitHub Secrets. Refusing to sign with a mismatched fallback key."
+            echo "::error::Add RELEASE_KEYSTORE_BASE64 and RELEASE_STORE_PASSWORD (plus RELEASE_KEY_PASSWORD & RELEASE_KEY_ALIAS) in GitHub -> ${{ github.repository }} -> Settings -> Secrets and variables -> Actions -> Repository secrets."
             exit 1
           fi
 
