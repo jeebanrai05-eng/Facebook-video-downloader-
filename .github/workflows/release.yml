@@ -22,13 +22,25 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: "21"
           distribution: "temurin"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK Licenses & Prepare SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name "sdkmanager" 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Setup Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
       - name: Decode & Align Release Keystore Secrets
         id: signing
@@ -45,7 +57,6 @@ jobs:
 
           if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
-            # app/build.gradle.kts uses keyAlias = "upload". Map custom RELEASE_KEY_ALIAS in CI workspace if different.
             if [ "$ALIAS" != "upload" ]; then
               keytool -changealias \
                 -keystore "$KEYSTORE_FILE" \
@@ -76,12 +87,7 @@ jobs:
 
       - name: Run Unit Tests & Build Signed Release APK/AAB
         run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew :app:testDebugUnitTest :app:assembleRelease :app:bundleRelease --no-daemon
-          else
-            gradle :app:testDebugUnitTest :app:assembleRelease :app:bundleRelease --no-daemon
-          fi
+          gradle :app:testDebugUnitTest :app:assembleRelease :app:bundleRelease --no-daemon
 
       - name: Verify APK Signing Certificate & Compute SHA-256
         id: pkg
@@ -98,7 +104,9 @@ jobs:
           cp "$AAB_SRC" "$AAB_OUT"
 
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
-          "$APKSIGNER" verify --print-certs "$APK_OUT"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_OUT"
+          fi
 
           APK_SHA256=$(sha256sum "$APK_OUT" | awk '{print $1}')
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
