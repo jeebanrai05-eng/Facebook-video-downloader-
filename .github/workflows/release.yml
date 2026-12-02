@@ -51,44 +51,131 @@ jobs:
           RAW_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD || vars.RELEASE_STORE_PASSWORD || secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD || secrets.UPLOAD_STORE_PASSWORD }}
         run: |
           KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
-          RAW_B64=$(printf '%s' "$RAW_KEYSTORE_B64" | tr -d '[:space:]')
-          ALIAS=$(printf '%s' "$RAW_KEY_ALIAS" | tr -d '\r\n' | xargs)
+          ALIAS=$(printf '%s' "$RAW_KEY_ALIAS" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
           STORE_PASS=$(printf '%s' "${RAW_STORE_PASSWORD:-$RAW_KEY_PASSWORD}" | tr -d '\r\n')
           KEY_PASS=$(printf '%s' "${RAW_KEY_PASSWORD:-$STORE_PASS}" | tr -d '\r\n')
 
+          if [ -n "$STORE_PASS" ]; then
+            echo "::add-mask::$STORE_PASS"
+          fi
+          if [ -n "$KEY_PASS" ]; then
+            echo "::add-mask::$KEY_PASS"
+          fi
+
           echo "Checking secrets in repository: ${{ github.repository }}"
-          echo " - Keystore Base64 (RELEASE_KEYSTORE_BASE64 / KEYSTORE_BASE64) : $([ -n "$RAW_B64" ] && echo PRESENT || echo MISSING)"
+          echo " - Keystore Base64 (RELEASE_KEYSTORE_BASE64 / KEYSTORE_BASE64) : $([ -n "$RAW_KEYSTORE_B64" ] && echo PRESENT || echo MISSING)"
           echo " - Store Password  (RELEASE_STORE_PASSWORD / STORE_PASSWORD)   : $([ -n "$STORE_PASS" ] && echo PRESENT || echo MISSING)"
           echo " - Key Password    (RELEASE_KEY_PASSWORD / KEY_PASSWORD)       : $([ -n "$KEY_PASS" ] && echo PRESENT || echo MISSING)"
           echo " - Key Alias       (RELEASE_KEY_ALIAS / KEY_ALIAS)             : $([ -n "$ALIAS" ] && echo PRESENT || echo 'MISSING (defaults to upload)')"
 
-          if [ -z "$RAW_B64" ] || [ -z "$STORE_PASS" ]; then
+          if [ -z "$RAW_KEYSTORE_B64" ] || [ -z "$STORE_PASS" ]; then
             echo "::error::Add RELEASE_KEYSTORE_BASE64 and RELEASE_STORE_PASSWORD (plus RELEASE_KEY_PASSWORD & RELEASE_KEY_ALIAS) in GitHub -> ${{ github.repository }} -> Settings -> Secrets and variables -> Actions -> Repository secrets."
             exit 1
           fi
 
-          printf '%s' "$RAW_B64" | base64 -d > "$KEYSTORE_FILE"
+          export KEYSTORE_FILE RAW_KEYSTORE_B64
+          python3 - <<'PY'
+          import base64, os, re, sys
+          raw = os.environ["RAW_KEYSTORE_B64"].strip().strip('"').strip("'")
+          raw = re.sub(r"\s+", "", raw)
+          raw = raw.replace("-", "+").replace("_", "/")
+          pad = (-len(raw)) % 4
+          if pad:
+              raw += "=" * pad
+          try:
+              data = base64.b64decode(raw, validate=False)
+          except Exception as exc:
+              print(f"::error::RELEASE_KEYSTORE_BASE64 could not be base64-decoded: {exc}")
+              sys.exit(1)
+          # Handle accidental double-base64 encoding
+          if len(data) > 64 and data[:4] not in (b"\xfe\xed\xfe\xed", b"\xce\xce\xce\xce") and not data.startswith(b"\x30"):
+              try:
+                  txt = re.sub(r"\s+", "", data.decode("ascii")).replace("-", "+").replace("_", "/")
+                  txt += "=" * ((-len(txt)) % 4)
+                  inner = base64.b64decode(txt, validate=False)
+                  if inner.startswith((b"\xfe\xed\xfe\xed", b"\xce\xce\xce\xce", b"\x30")):
+                      data = inner
+              except Exception:
+                  pass
+          if len(data) < 64:
+              print(f"::error::Decoded keystore is invalid or too small ({len(data)} bytes). Copy the full value from RELEASE_KEYSTORE_BASE64.txt.")
+              sys.exit(1)
+          with open(os.environ["KEYSTORE_FILE"], "wb") as f:
+              f.write(data)
+          print(f"Decoded keystore file successfully ({len(data)} bytes).")
+          PY
 
-          LIST_OUT=$(keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASS")
-          if echo "$LIST_OUT" | grep -qiE "^upload,"; then
+          WORKING_STORE_PASS=""
+          LIST_OUT=""
+          LAST_ERR=""
+          TRIM_STORE=$(printf '%s' "$STORE_PASS" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          TRIM_KEY=$(printf '%s' "$KEY_PASS" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          for CAND in "$STORE_PASS" "$KEY_PASS" "$TRIM_STORE" "$TRIM_KEY"; do
+            if [ -z "$CAND" ]; then
+              continue
+            fi
+            if OUT=$(keytool -list -keystore "$KEYSTORE_FILE" -storepass "$CAND" 2>&1); then
+              WORKING_STORE_PASS="$CAND"
+              LIST_OUT="$OUT"
+              break
+            else
+              LAST_ERR="$OUT"
+            fi
+          done
+
+          if [ -z "$WORKING_STORE_PASS" ]; then
+            echo "::error::Keystore decoded, but password verification failed: $LAST_ERR"
+            exit 1
+          fi
+          STORE_PASS="$WORKING_STORE_PASS"
+
+          if echo "$LIST_OUT" | grep -qE "^upload,"; then
             echo "Keystore contains expected alias 'upload'."
           else
             DETECTED_ALIAS="$ALIAS"
-            if [ -z "$DETECTED_ALIAS" ] || ! echo "$LIST_OUT" | grep -qiF "${DETECTED_ALIAS},"; then
-              DETECTED_ALIAS=$(echo "$LIST_OUT" | awk -F',' '/PrivateKeyEntry/{print $1; exit}' | xargs)
+            if [ -z "$DETECTED_ALIAS" ] || ! echo "$LIST_OUT" | grep -qF "${DETECTED_ALIAS},"; then
+              DETECTED_ALIAS=$(echo "$LIST_OUT" | awk -F',' '/PrivateKeyEntry/{print $1; exit}' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
             fi
             if [ -z "$DETECTED_ALIAS" ]; then
-              echo "::error::No PrivateKeyEntry found inside RELEASE_KEYSTORE_BASE64."
+              echo "::error::No PrivateKeyEntry found in keystore. keytool output: $LIST_OUT"
               exit 1
             fi
             echo "Aligning keystore alias '$DETECTED_ALIAS' -> 'upload' for Gradle signingConfig..."
-            keytool -changealias \
+            if ! keytool -changealias \
               -keystore "$KEYSTORE_FILE" \
               -alias "$DETECTED_ALIAS" \
               -destalias "upload" \
               -storepass "$STORE_PASS" \
-              -keypass "$KEY_PASS"
+              -keypass "$KEY_PASS" >/dev/null 2>&1; then
+              if ! CHANGE_ERR=$(keytool -changealias \
+                -keystore "$KEYSTORE_FILE" \
+                -alias "$DETECTED_ALIAS" \
+                -destalias "upload" \
+                -storepass "$STORE_PASS" \
+                -keypass "$STORE_PASS" 2>&1); then
+                echo "::error::Failed to align keystore alias '$DETECTED_ALIAS' -> 'upload': $CHANGE_ERR"
+                exit 1
+              else
+                KEY_PASS="$STORE_PASS"
+              fi
+            fi
           fi
+
+          WORKING_KEY_PASS=""
+          for KCAND in "$KEY_PASS" "$STORE_PASS" "$TRIM_KEY" "$TRIM_STORE"; do
+            if [ -z "$KCAND" ]; then
+              continue
+            fi
+            if keytool -certreq -keystore "$KEYSTORE_FILE" -alias "upload" -storepass "$STORE_PASS" -keypass "$KCAND" >/dev/null 2>&1; then
+              WORKING_KEY_PASS="$KCAND"
+              break
+            fi
+          done
+          if [ -z "$WORKING_KEY_PASS" ]; then
+            echo "::error::Store opened, but private key for alias 'upload' could not be unlocked with RELEASE_KEY_PASSWORD."
+            exit 1
+          fi
+          KEY_PASS="$WORKING_KEY_PASS"
 
           echo "::add-mask::$STORE_PASS"
           echo "::add-mask::$KEY_PASS"
