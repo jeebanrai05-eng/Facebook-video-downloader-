@@ -75,7 +75,7 @@ jobs:
 
           export KEYSTORE_FILE RAW_KEYSTORE_B64
           python3 - <<'PY'
-          import base64, os, re, sys
+          import base64, hashlib, os, re, sys
           raw = os.environ["RAW_KEYSTORE_B64"].strip().strip('"').strip("'")
           raw = re.sub(r"\s+", "", raw)
           raw = raw.replace("-", "+").replace("_", "/")
@@ -83,26 +83,27 @@ jobs:
           if pad:
               raw += "=" * pad
           try:
-              data = base64.b64decode(raw, validate=False)
+              data = base64.b64decode(raw, validate=True)
           except Exception as exc:
-              print(f"::error::RELEASE_KEYSTORE_BASE64 could not be base64-decoded: {exc}")
+              print(f"::error::RELEASE_KEYSTORE_BASE64 contains invalid base64 characters ({exc}). Re-copy only the base64 text from RELEASE_KEYSTORE_BASE64.txt.")
               sys.exit(1)
           # Handle accidental double-base64 encoding
           if len(data) > 64 and data[:4] not in (b"\xfe\xed\xfe\xed", b"\xce\xce\xce\xce") and not data.startswith(b"\x30"):
               try:
                   txt = re.sub(r"\s+", "", data.decode("ascii")).replace("-", "+").replace("_", "/")
                   txt += "=" * ((-len(txt)) % 4)
-                  inner = base64.b64decode(txt, validate=False)
+                  inner = base64.b64decode(txt, validate=True)
                   if inner.startswith((b"\xfe\xed\xfe\xed", b"\xce\xce\xce\xce", b"\x30")):
                       data = inner
               except Exception:
                   pass
-          if len(data) < 64:
-              print(f"::error::Decoded keystore is invalid or too small ({len(data)} bytes). Copy the full value from RELEASE_KEYSTORE_BASE64.txt.")
+          if len(data) < 64 or not (data.startswith(b"\x30") or data[:4] in (b"\xfe\xed\xfe\xed", b"\xce\xce\xce\xce")):
+              print(f"::error::Decoded file ({len(data)} bytes) is not a valid PKCS12/JKS keystore. Make sure RELEASE_KEYSTORE_BASE64 was copied completely.")
               sys.exit(1)
           with open(os.environ["KEYSTORE_FILE"], "wb") as f:
               f.write(data)
-          print(f"Decoded keystore file successfully ({len(data)} bytes).")
+          digest12 = hashlib.sha256(data).hexdigest()[:12]
+          print(f"Decoded valid keystore ({len(data)} bytes, blob id {digest12}).")
           PY
 
           WORKING_STORE_PASS=""
@@ -124,7 +125,7 @@ jobs:
           done
 
           if [ -z "$WORKING_STORE_PASS" ]; then
-            echo "::error::Keystore decoded, but password verification failed: $LAST_ERR"
+            echo "::error::Keystore decoded, but password verification failed ($LAST_ERR). Ensure RELEASE_KEYSTORE_BASE64 and RELEASE_STORE_PASSWORD come from the SAME generate-keystore run (if copied via content:// in ZArchiver, copy directly from RELEASE_KEYSTORE_BASE64.txt / signing-credentials.txt)."
             exit 1
           fi
           STORE_PASS="$WORKING_STORE_PASS"

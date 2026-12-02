@@ -64,13 +64,24 @@ def main() -> None:
     <button onclick="copyVal('s4', this)">Copy RELEASE_KEYSTORE_BASE64</button>
   </div>
   <script>
-    function copyVal(id, btn) {{
+    async function copyVal(id, btn) {{
       const el = document.getElementById(id);
+      el.focus();
       el.select();
-      navigator.clipboard.writeText(el.value);
+      el.setSelectionRange(0, el.value.length);
+      let ok = false;
+      try {{
+        ok = document.execCommand('copy');
+      }} catch (_e) {{}}
+      if (!ok && navigator.clipboard && window.isSecureContext) {{
+        try {{
+          await navigator.clipboard.writeText(el.value);
+          ok = true;
+        }} catch (_e) {{}}
+      }}
       const old = btn.innerText;
-      btn.innerText = 'Copied!';
-      setTimeout(() => btn.innerText = old, 1500);
+      btn.innerText = ok ? 'Copied!' : 'Tap box above & Copy manually';
+      setTimeout(() => btn.innerText = old, 2200);
     }}
   </script>
 </body>
