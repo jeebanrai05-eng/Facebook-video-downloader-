@@ -11,37 +11,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.core.AppSigningInfo
@@ -50,6 +35,7 @@ import com.example.data.model.HdrFormat
 import com.example.data.preferences.EngineSettings
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.AmoledGlassCard
+import com.example.ui.components.AutoUpdateCard
 import com.example.ui.components.HdrBadge
 import com.example.ui.components.TelemetryBadge
 import com.example.ui.theme.LocalAppColors
@@ -70,13 +56,13 @@ fun DiagnosticsScreen(
     onWifiOnlyChange: (Boolean) -> Unit,
     onAutoExportGalleryChange: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
-    onCheckForUpdates: (String) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onOpenUpdateCenter: (RemoteVersionInfo) -> Unit,
     onOpenUpdateDownload: (RemoteVersionInfo) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val accents = LocalAppColors.current
-    var feedUrlText by remember(settings.updateFeedUrl) { mutableStateOf(settings.updateFeedUrl) }
 
     Column(
         modifier = modifier
@@ -92,8 +78,16 @@ fun DiagnosticsScreen(
             color = scheme.onBackground
         )
 
+        // Auto-Detect Release Update Card (Zero manual GitHub link inputs)
+        AutoUpdateCard(
+            updateState = updateState,
+            onCheckForUpdates = onCheckForUpdates,
+            onOpenUpdateCenter = onOpenUpdateCenter,
+            onDownloadUpdate = onOpenUpdateDownload
+        )
+
         // Appearance / Theme Switcher (Light Mode Default)
-        AmoledGlassCard(highlightAccent = true) {
+        AmoledGlassCard(highlightAccent = false) {
             Text(
                 text = "Appearance",
                 style = MaterialTheme.typography.titleMedium,
@@ -122,137 +116,6 @@ fun DiagnosticsScreen(
                         modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
                     )
                 }
-            }
-        }
-
-        // GitHub version.json Self-Update Card
-        AmoledGlassCard(highlightAccent = updateState is UpdateCheckState.UpdateAvailable) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = scheme.primary)
-                    Column {
-                        Text(
-                            text = "App Self-Update (GitHub)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = scheme.onSurface
-                        )
-                        Text(
-                            text = "Installed: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
-                            style = MonoTelemetryStyle,
-                            color = scheme.onSurfaceVariant
-                        )
-                    }
-                }
-                TelemetryBadge("v${BuildConfig.VERSION_NAME}", accents.cyanAccent)
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            OutlinedTextField(
-                value = feedUrlText,
-                onValueChange = { feedUrlText = it },
-                label = { Text("GitHub version.json URL") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = scheme.primary,
-                    unfocusedBorderColor = accents.cardBorder,
-                    focusedTextColor = scheme.onSurface,
-                    unfocusedTextColor = scheme.onSurface,
-                    focusedContainerColor = scheme.surfaceVariant,
-                    unfocusedContainerColor = scheme.surfaceVariant
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("update_feed_url_input")
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            when (updateState) {
-                is UpdateCheckState.Checking -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = scheme.primary, strokeWidth = 2.dp)
-                        Text("Checking GitHub version.json...", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                    }
-                }
-                is UpdateCheckState.UpToDate -> {
-                    Text(
-                        text = "You are up to date (v${updateState.currentVersionName} • remote v${updateState.remoteVersionName}).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = accents.successAccent
-                    )
-                }
-                is UpdateCheckState.UpdateAvailable -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Update available: v${updateState.remote.versionName} (code ${updateState.remote.versionCode})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = accents.successAccent
-                        )
-                        updateState.remote.releaseNotes.forEach { note ->
-                            Text("• $note", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                        }
-                        if (updateState.remote.sha256.isNotBlank()) {
-                            Text(
-                                text = "APK SHA-256: ${updateState.remote.sha256.take(24)}…",
-                                style = MonoTelemetryStyle,
-                                color = scheme.primary
-                            )
-                        }
-                        Button(
-                            onClick = { onOpenUpdateDownload(updateState.remote) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("download_update_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)
-                        ) {
-                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Download v${updateState.remote.versionName} Release", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                is UpdateCheckState.Error -> {
-                    Text(
-                        text = updateState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = accents.errorAccent
-                    )
-                }
-                UpdateCheckState.Idle -> {
-                    Text(
-                        text = "Checks GitHub version.json for signed release updates.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            OutlinedButton(
-                onClick = { onCheckForUpdates(feedUrlText) },
-                enabled = updateState !is UpdateCheckState.Checking,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("check_updates_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text("Check for Updates Now")
             }
         }
 

@@ -15,6 +15,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -26,29 +27,37 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,6 +65,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,11 +73,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -81,18 +94,17 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.core.FormatUtils
 import com.example.data.local.DownloadItemEntity
-import com.example.ui.components.HdrBadge
-import com.example.ui.components.TelemetryBadge
+import com.example.ui.components.OverlayMediaPill
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.HdrGold
 import com.example.ui.theme.MonoTelemetryStyle
-import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.PureBlack
 import com.example.ui.theme.SpectrumViolet
 import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.roundToInt
@@ -124,6 +136,9 @@ fun PlayerScreen(
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
+    var isControlsLocked by remember { mutableStateOf(false) }
+    var isZoomFill by remember { mutableStateOf(false) }
+    var interactionTick by remember { mutableIntStateOf(0) }
     var isFullscreenLandscape by remember { mutableStateOf(false) }
     var videoWidth by remember { mutableStateOf(item.width.coerceAtLeast(16)) }
     var videoHeight by remember { mutableStateOf(item.height.coerceAtLeast(9)) }
@@ -131,6 +146,7 @@ fun PlayerScreen(
 
     // Gesture HUD state
     var gestureHudText by remember { mutableStateOf<String?>(null) }
+    var gestureHudFraction by remember { mutableFloatStateOf(0.5f) }
     var gestureHudType by remember { mutableStateOf("") } // "brightness", "volume", "seek"
     var currentBrightness by remember {
         val initial = activity?.window?.attributes?.screenBrightness ?: 0.5f
@@ -185,7 +201,14 @@ fun PlayerScreen(
         while (true) {
             currentPosMs = exoPlayer.currentPosition
             if (exoPlayer.duration > 0L) durationMs = exoPlayer.duration
-            delay(150L)
+            delay(120L)
+        }
+    }
+
+    LaunchedEffect(showControls, isPlaying, interactionTick, showSpeedMenu) {
+        if (showControls && isPlaying && !showSpeedMenu) {
+            delay(3600L)
+            showControls = false
         }
     }
 
@@ -224,29 +247,36 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(PureBlack)
             .onSizeChanged { containerSize = it }
-            .pointerInput(Unit) {
+            .pointerInput(isControlsLocked) {
                 detectTapGestures(
-                    onTap = { showControls = !showControls },
+                    onTap = {
+                        showControls = !showControls
+                        interactionTick++
+                    },
                     onDoubleTap = { offset ->
+                        if (isControlsLocked) return@detectTapGestures
                         if (offset.x < containerSize.width / 2f) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                            val next = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                            exoPlayer.seekTo(next)
                             gestureHudType = "seek"
-                            gestureHudText = "-10s"
+                            gestureHudFraction = if (durationMs > 0L) next.toFloat() / durationMs else 0f
+                            gestureHudText = "-10s • ${FormatUtils.formatDuration(next)}"
                         } else {
-                            exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                            val next = (exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                            exoPlayer.seekTo(next)
                             gestureHudType = "seek"
-                            gestureHudText = "+10s"
+                            gestureHudFraction = if (durationMs > 0L) next.toFloat() / durationMs else 0f
+                            gestureHudText = "+10s • ${FormatUtils.formatDuration(next)}"
                         }
                     }
                 )
             }
-            .pointerInput(containerSize) {
+            .pointerInput(containerSize, isControlsLocked) {
                 detectVerticalDragGestures { change, dragAmount ->
-                    if (isInPipMode || containerSize.width == 0 || containerSize.height == 0) return@detectVerticalDragGestures
+                    if (isControlsLocked || isInPipMode || containerSize.width == 0 || containerSize.height == 0) return@detectVerticalDragGestures
                     change.consume()
                     val deltaFraction = -dragAmount / containerSize.height.toFloat()
                     if (change.position.x < containerSize.width / 2f) {
-                        // Left side: Brightness
                         currentBrightness = (currentBrightness + deltaFraction * 1.4f).coerceIn(0.05f, 1.0f)
                         activity?.window?.let { win ->
                             val attrs = win.attributes
@@ -254,31 +284,33 @@ fun PlayerScreen(
                             win.attributes = attrs
                         }
                         gestureHudType = "brightness"
+                        gestureHudFraction = currentBrightness
                         gestureHudText = "Brightness ${(currentBrightness * 100).roundToInt()}%"
                     } else {
-                        // Right side: Media Volume
                         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                         val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                         val step = if (deltaFraction > 0.025f) 1 else if (deltaFraction < -0.025f) -1 else 0
                         if (step != 0) {
                             val nextVol = (curVol + step).coerceIn(0, maxVol)
                             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
-                            val pct = ((nextVol.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                            val frac = nextVol.toFloat() / maxVol.toFloat()
                             gestureHudType = "volume"
-                            gestureHudText = "Volume $pct%"
+                            gestureHudFraction = frac
+                            gestureHudText = "Volume ${(frac * 100f).roundToInt()}%"
                         }
                     }
                 }
             }
-            .pointerInput(durationMs) {
+            .pointerInput(durationMs, isControlsLocked) {
                 detectHorizontalDragGestures { change, dragAmount ->
-                    if (isInPipMode || durationMs <= 0L) return@detectHorizontalDragGestures
+                    if (isControlsLocked || isInPipMode || durationMs <= 0L) return@detectHorizontalDragGestures
                     change.consume()
                     val seekDeltaMs = (dragAmount * 45L).toLong()
                     val target = (exoPlayer.currentPosition + seekDeltaMs).coerceIn(0L, durationMs)
                     exoPlayer.seekTo(target)
                     currentPosMs = target
                     gestureHudType = "seek"
+                    gestureHudFraction = target.toFloat() / durationMs.coerceAtLeast(1L)
                     gestureHudText = FormatUtils.formatDuration(target)
                 }
             }
@@ -289,187 +321,317 @@ fun PlayerScreen(
                 PlayerView(ctx).apply {
                     useController = false
                     player = exoPlayer
+                    resizeMode = if (isZoomFill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                 }
             },
-            update = { it.player = exoPlayer }
+            update = { view ->
+                view.player = exoPlayer
+                view.resizeMode = if (isZoomFill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
         )
 
-        // Gesture Floating HUD
+        // Modern Gesture Floating HUD with progress bar
         AnimatedVisibility(
             visible = gestureHudText != null && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xCC0D111A))
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xDD0A0F1A))
+                    .border(1.dp, ElectricCyan.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val hudIcon = when (gestureHudType) {
-                    "brightness" -> Icons.Default.BrightnessHigh
-                    "volume" -> Icons.Default.VolumeUp
-                    else -> Icons.Default.Speed
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val hudIcon = when (gestureHudType) {
+                        "brightness" -> Icons.Default.BrightnessHigh
+                        "volume" -> Icons.Default.VolumeUp
+                        else -> Icons.Default.Speed
+                    }
+                    Icon(hudIcon, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = gestureHudText.orEmpty(),
+                        style = MonoTelemetryStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
                 }
-                Icon(hudIcon, contentDescription = null, tint = ElectricCyan)
-                Text(
-                    text = gestureHudText.orEmpty(),
-                    style = MonoTelemetryStyle,
-                    color = TextPrimary
+                LinearProgressIndicator(
+                    progress = { gestureHudFraction.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .width(140.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = ElectricCyan,
+                    trackColor = Color(0x33FFFFFF)
                 )
             }
         }
 
-        // Player Overlay Controls (hidden in PiP mode)
+        // Cinema Overlay Controls (hidden in PiP)
         AnimatedVisibility(
             visible = showControls && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x55000000))
-            ) {
-                // Top Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    IconButton(
-                        onClick = {
-                            restoreOrientationAndBars()
-                            onBack()
-                        },
-                        modifier = Modifier.size(48.dp).testTag("player_back_button")
+            if (isControlsLocked) {
+                Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding(),
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xCC0A0F1A)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                        TextButton(
+                            onClick = {
+                                isControlsLocked = false
+                                interactionTick++
+                            }
+                        ) {
+                            Icon(Icons.Default.LockOpen, contentDescription = "Unlock player controls", tint = ElectricCyan)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Tap to Unlock Controls", color = TextPrimary)
+                        }
                     }
+                }
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Top Gradient Scrim + Glass Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xD9000000), Color(0x00000000))
+                                )
+                            )
+                            .statusBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(
+                            onClick = {
+                                restoreOrientationAndBars()
+                                onBack()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x66000000))
+                                .testTag("player_back_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                        }
 
-                    Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            maxLines = 1
-                        )
+                        Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OverlayMediaPill("${videoWidth}x${videoHeight}", ElectricCyan)
+                                OverlayMediaPill(item.hdrFormat.badge, if (item.hdrFormat.isHdr) HdrGold else Color.White)
+                                if (item.fps > 0f) OverlayMediaPill("${item.fps.toInt()} FPS", SpectrumViolet)
+                            }
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TelemetryBadge("${videoWidth}x${videoHeight}", ElectricCyan)
-                            HdrBadge(item.hdrFormat)
-                            if (item.fps > 0f) TelemetryBadge("${item.fps.toInt()} FPS", SpectrumViolet)
+                            IconButton(
+                                onClick = {
+                                    isZoomFill = !isZoomFill
+                                    interactionTick++
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x66000000))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AspectRatio,
+                                    contentDescription = "Toggle aspect fit or zoom",
+                                    tint = if (isZoomFill) ElectricCyan else TextPrimary
+                                )
+                            }
+                            IconButton(
+                                onClick = { enterPip() },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x66000000))
+                                    .testTag("player_pip_button")
+                            ) {
+                                Icon(Icons.Default.PictureInPictureAlt, contentDescription = "Picture in Picture", tint = TextPrimary)
+                            }
                         }
                     }
 
-                    IconButton(
-                        onClick = { enterPip() },
-                        modifier = Modifier.size(48.dp).testTag("player_pip_button")
-                    ) {
-                        Icon(Icons.Default.PictureInPictureAlt, contentDescription = "Picture in Picture", tint = TextPrimary)
-                    }
-                }
-
-                // Center Play / Pause
-                IconButton(
-                    onClick = {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                    },
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(68.dp)
-                        .clip(RoundedCornerShape(34.dp))
-                        .background(Color(0x99000000))
-                        .testTag("player_play_pause_button")
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = ElectricCyan,
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-
-                // Bottom Scrub & Speed Bar
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    val safeDuration = durationMs.coerceAtLeast(1L).toFloat()
-                    Slider(
-                        value = currentPosMs.coerceAtMost(durationMs).toFloat(),
-                        onValueChange = { pos ->
-                            currentPosMs = pos.toLong()
-                            exoPlayer.seekTo(currentPosMs)
-                        },
-                        valueRange = 0f..safeDuration,
-                        colors = SliderDefaults.colors(
-                            thumbColor = ElectricCyan,
-                            activeTrackColor = ElectricCyan,
-                            inactiveTrackColor = ObsidianElevated
-                        )
-                    )
-
+                    // Center Cinema Transport Cluster
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(26.dp)
                     ) {
-                        Text(
-                            text = "${FormatUtils.formatDuration(currentPosMs)} / ${FormatUtils.formatDuration(durationMs)}",
-                            style = MonoTelemetryStyle,
-                            color = TextSecondary
+                        IconButton(
+                            onClick = {
+                                val next = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(next)
+                                currentPosMs = next
+                                interactionTick++
+                            },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x88080C16))
+                        ) {
+                            Icon(Icons.Default.Replay10, contentDescription = "Rewind 10 seconds", tint = TextPrimary, modifier = Modifier.size(28.dp))
+                        }
+
+                        IconButton(
+                            onClick = {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                interactionTick++
+                            },
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xBB070B14))
+                                .border(1.5.dp, ElectricCyan.copy(alpha = 0.8f), CircleShape)
+                                .testTag("player_play_pause_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(42.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                val next = (exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                                exoPlayer.seekTo(next)
+                                currentPosMs = next
+                                interactionTick++
+                            },
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x88080C16))
+                        ) {
+                            Icon(Icons.Default.Forward10, contentDescription = "Forward 10 seconds", tint = TextPrimary, modifier = Modifier.size(28.dp))
+                        }
+                    }
+
+                    // Bottom Gradient Deck + Scrubber + Quick Controls
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0x00000000), Color(0xE6000000))
+                                )
+                            )
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        val safeDuration = durationMs.coerceAtLeast(1L).toFloat()
+                        Slider(
+                            value = currentPosMs.coerceAtMost(durationMs).toFloat(),
+                            onValueChange = { pos ->
+                                currentPosMs = pos.toLong()
+                                exoPlayer.seekTo(currentPosMs)
+                                interactionTick++
+                            },
+                            valueRange = 0f..safeDuration,
+                            colors = SliderDefaults.colors(
+                                thumbColor = ElectricCyan,
+                                activeTrackColor = ElectricCyan,
+                                inactiveTrackColor = Color(0x44FFFFFF)
+                            )
                         )
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box {
-                                TextButton(
-                                    onClick = { showSpeedMenu = true },
-                                    modifier = Modifier.testTag("player_speed_button")
-                                ) {
-                                    Text("${playbackSpeed}x", style = MonoTelemetryStyle, color = ElectricCyan)
-                                }
-                                DropdownMenu(
-                                    expanded = showSpeedMenu,
-                                    onDismissRequest = { showSpeedMenu = false }
-                                ) {
-                                    listOf(0.25f, 0.5f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { speed ->
-                                        DropdownMenuItem(
-                                            text = { Text("${speed}x") },
-                                            onClick = {
-                                                playbackSpeed = speed
-                                                exoPlayer.playbackParameters = PlaybackParameters(speed)
-                                                showSpeedMenu = false
-                                            }
-                                        )
-                                    }
-                                }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0x880A0F1A)
+                            ) {
+                                Text(
+                                    text = "${FormatUtils.formatDuration(currentPosMs)} / ${FormatUtils.formatDuration(durationMs)}",
+                                    style = MonoTelemetryStyle,
+                                    color = TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
                             }
 
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box {
+                                    TextButton(
+                                        onClick = { showSpeedMenu = true },
+                                        modifier = Modifier.testTag("player_speed_button")
+                                    ) {
+                                        Text("${playbackSpeed}x", style = MonoTelemetryStyle, fontWeight = FontWeight.Bold, color = ElectricCyan)
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSpeedMenu,
+                                        onDismissRequest = { showSpeedMenu = false }
+                                    ) {
+                                        listOf(0.25f, 0.5f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { speed ->
+                                            DropdownMenuItem(
+                                                text = { Text("${speed}x") },
+                                                onClick = {
+                                                    playbackSpeed = speed
+                                                    exoPlayer.playbackParameters = PlaybackParameters(speed)
+                                                    showSpeedMenu = false
+                                                    interactionTick++
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
 
-                            IconButton(
-                                onClick = { toggleFullscreen() },
-                                modifier = Modifier.size(48.dp).testTag("player_fullscreen_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (isFullscreenLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                    contentDescription = "Toggle fullscreen orientation",
-                                    tint = TextPrimary
-                                )
+                                IconButton(
+                                    onClick = { isControlsLocked = true },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = "Lock player controls", tint = TextPrimary)
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        toggleFullscreen()
+                                        interactionTick++
+                                    },
+                                    modifier = Modifier.size(48.dp).testTag("player_fullscreen_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFullscreenLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                        contentDescription = "Toggle fullscreen orientation",
+                                        tint = TextPrimary
+                                    )
+                                }
                             }
                         }
                     }

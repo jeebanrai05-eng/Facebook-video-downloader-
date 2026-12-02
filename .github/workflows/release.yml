@@ -1,4 +1,4 @@
-name: Build & Release APK (v1.0.1+)
+name: Build & Release APK (v1.0.2+)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v1.0.1)"
+        description: "Release tag (e.g. v1.0.2)"
         required: true
-        default: "v1.0.1"
+        default: "v1.0.2"
 
 permissions:
   contents: write
@@ -109,13 +109,14 @@ jobs:
           fi
 
           APK_SHA256=$(sha256sum "$APK_OUT" | awk '{print $1}')
+          APK_SIZE=$(stat -c%s "$APK_OUT")
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "apk_out=$APK_OUT" >> "$GITHUB_OUTPUT"
           echo "aab_out=$AAB_OUT" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
 
-          export TAG APK_OUT APK_SHA256 REPO="${{ github.repository }}"
-          python3 -c 'import json, os; f=open("version.json","r",encoding="utf-8"); d=json.load(f); f.close(); repo=os.environ["REPO"]; tag=os.environ["TAG"]; apk=os.environ["APK_OUT"]; sha=os.environ["APK_SHA256"]; d.update({"tag":tag,"versionName":tag.lstrip("v"),"apkName":apk,"sha256":sha,"downloadUrl":f"https://github.com/{repo}/releases/download/{tag}/{apk}","releasePageUrl":f"https://github.com/{repo}/releases/tag/{tag}"}); f=open("version.json","w",encoding="utf-8"); json.dump(d,f,indent=2); f.close()'
+          export TAG APK_OUT APK_SHA256 APK_SIZE REPO="${{ github.repository }}"
+          python3 -c 'import json, os; f=open("version.json","r",encoding="utf-8"); d=json.load(f); f.close(); repo=os.environ["REPO"]; tag=os.environ["TAG"]; apk=os.environ["APK_OUT"]; sha=os.environ["APK_SHA256"]; sz=int(os.environ.get("APK_SIZE","0")); d.update({"tag":tag,"versionName":tag.lstrip("v"),"apkName":apk,"apkSizeBytes":sz,"sha256":sha,"downloadUrl":f"https://github.com/{repo}/releases/download/{tag}/{apk}","releasePageUrl":f"https://github.com/{repo}/releases/tag/{tag}"}); f=open("version.json","w",encoding="utf-8"); json.dump(d,f,indent=2); f.close()'
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

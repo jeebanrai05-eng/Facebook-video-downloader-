@@ -19,12 +19,13 @@ import com.example.editor.TrimExportState
 import com.example.editor.VideoTimelineInspection
 import com.example.network.ExtractionResult
 import com.example.update.RemoteVersionInfo
+import com.example.update.UpdateCheckStage
 import com.example.update.UpdateCheckState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -94,10 +95,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _dismissedUpdateTag = MutableStateFlow<String?>(null)
     val dismissedUpdateTag: StateFlow<String?> = _dismissedUpdateTag.asStateFlow()
 
+    private var analysisJob: Job? = null
+    private var updateCheckJob: Job? = null
+
     init {
         viewModelScope.launch {
-            val prefs = preferencesRepository.settingsFlow.first()
-            val result = updateChecker.checkForUpdates(prefs.updateFeedUrl)
+            val result = updateChecker.autoDetectUpdates()
             if (result is UpdateCheckState.UpdateAvailable) {
                 _updateState.value = result
             }
@@ -106,6 +109,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateUrlInput(value: String) {
         _urlInput.value = value
+    }
+
+    fun clearUrlAndReset() {
+        analysisJob?.cancel()
+        _urlInput.value = ""
+        _analysisState.value = AnalysisUiState.Idle
+    }
+
+    fun cancelAnalysis() {
+        analysisJob?.cancel()
+        _analysisState.value = AnalysisUiState.Idle
     }
 
     fun clearStatusBanner() {
@@ -121,9 +135,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
+        analysisJob?.cancel()
         _urlInput.value = target
         _analysisState.value = AnalysisUiState.Loading(target)
-        viewModelScope.launch {
+        analysisJob = viewModelScope.launch {
             when (val result = streamExtractor.inspectUrl(target)) {
                 is ExtractionResult.Success -> {
                     val bestId = result.media.streams.firstOrNull()?.id.orEmpty()
@@ -147,9 +162,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         htmlContent: String,
         interceptedUrls: List<String>
     ) {
+        analysisJob?.cancel()
         _urlInput.value = pageUrl
         _analysisState.value = AnalysisUiState.Loading(pageUrl)
-        viewModelScope.launch {
+        analysisJob = viewModelScope.launch {
             when (val result = streamExtractor.inspectHtmlCapture(pageUrl, htmlContent, interceptedUrls)) {
                 is ExtractionResult.Success -> {
                     val bestId = result.media.streams.firstOrNull()?.id.orEmpty()
@@ -310,16 +326,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun checkForUpdates(customFeedUrl: String? = null) {
-        viewModelScope.launch {
-            val targetUrl = customFeedUrl?.trim()?.takeIf { it.isNotBlank() }
-                ?: engineSettings.value.updateFeedUrl
-            if (customFeedUrl != null && customFeedUrl.isNotBlank()) {
-                preferencesRepository.setUpdateFeedUrl(targetUrl)
-            }
+    fun checkForUpdates() {
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
             _dismissedUpdateTag.value = null
-            _updateState.value = UpdateCheckState.Checking
-            _updateState.value = updateChecker.checkForUpdates(targetUrl)
+            _updateState.value = UpdateCheckState.Checking(UpdateCheckStage.LOCATING_CHANNEL)
+            _updateState.value = updateChecker.autoDetectUpdates { stage ->
+                _updateState.value = UpdateCheckState.Checking(stage)
+            }
         }
     }
 
@@ -329,7 +343,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openUpdateDownload(remote: RemoteVersionInfo) {
         if (!updateChecker.openReleaseDownload(app, remote)) {
-            _statusBanner.value = "Could not open release URL."
+            _statusBanner.value = "Could not launch release download link."
+        }
+    }
+
+    fun openUpdateReleasePage(remote: RemoteVersionInfo) {
+        if (!updateChecker.openReleasePage(app, remote)) {
+            _statusBanner.value = "Could not open release page."
         }
     }
 
@@ -351,9 +371,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { preferencesRepository.setThemeMode(mode) }
-    }
-
-    fun setUpdateFeedUrl(url: String) {
-        viewModelScope.launch { preferencesRepository.setUpdateFeedUrl(url) }
     }
 }

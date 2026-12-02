@@ -15,9 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -34,10 +32,8 @@ import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -50,7 +46,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
@@ -79,6 +74,7 @@ import androidx.navigation.navArgument
 import com.example.data.local.DownloadItemEntity
 import com.example.data.model.DownloadStatus
 import com.example.ui.MainViewModel
+import com.example.ui.components.UpdateReleaseSheet
 import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.DownloaderScreen
 import com.example.ui.screens.EditorScreen
@@ -86,7 +82,7 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.theme.FacebookDownloaderProTheme
 import com.example.ui.theme.LocalAppColors
-import com.example.ui.theme.MonoTelemetryStyle
+import com.example.update.RemoteVersionInfo
 import com.example.update.UpdateCheckState
 
 object AppRoutes {
@@ -204,6 +200,7 @@ private fun FacebookDownloaderRoot(
     val dismissedUpdateTag by viewModel.dismissedUpdateTag.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    var manualUpdateSheetRemote by remember { mutableStateOf<RemoteVersionInfo?>(null) }
 
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
@@ -430,8 +427,14 @@ private fun FacebookDownloaderRoot(
                             capabilities = viewModel.deviceCapabilities,
                             onUrlChange = viewModel::updateUrlInput,
                             onAnalyze = { viewModel.analyzeUrl() },
+                            onCancelAnalyze = viewModel::cancelAnalysis,
+                            onClearUrl = viewModel::clearUrlAndReset,
                             onSelectStream = viewModel::selectStreamQuality,
                             onDownloadSelected = { triggerDownloadWithNotificationPermissionCheck() },
+                            onPauseDownload = viewModel::pauseDownload,
+                            onResumeDownload = viewModel::resumeDownload,
+                            onRetryDownload = viewModel::retryDownload,
+                            onCancelDownload = viewModel::cancelOrDeleteItem,
                             onWebCapture = viewModel::analyzeWebCapture,
                             onPickDeviceVideo = {
                                 openPickedInEditor = false
@@ -498,7 +501,8 @@ private fun FacebookDownloaderRoot(
                             onWifiOnlyChange = viewModel::setWifiOnlyDownloads,
                             onAutoExportGalleryChange = viewModel::setAutoExportToGallery,
                             onThemeModeChange = viewModel::setThemeMode,
-                            onCheckForUpdates = { url -> viewModel.checkForUpdates(url) },
+                            onCheckForUpdates = { viewModel.checkForUpdates() },
+                            onOpenUpdateCenter = { remote -> manualUpdateSheetRemote = remote },
                             onOpenUpdateDownload = viewModel::openUpdateDownload
                         )
                     }
@@ -526,37 +530,25 @@ private fun FacebookDownloaderRoot(
     }
 
     val available = updateState as? UpdateCheckState.UpdateAvailable
-    if (available != null && dismissedUpdateTag != available.remote.tag && !isPlayerScreen) {
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissUpdateDialog(available.remote.tag) },
-            containerColor = scheme.surface,
-            titleContentColor = scheme.onSurface,
-            textContentColor = scheme.onSurfaceVariant,
-            title = { Text("Update Available: v${available.remote.versionName}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Current: v${available.currentVersionName} (${available.currentVersionCode}) → New: v${available.remote.versionName} (${available.remote.versionCode})",
-                        style = MonoTelemetryStyle,
-                        color = scheme.primary
-                    )
-                    available.remote.releaseNotes.forEach { note ->
-                        Text("• $note", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+    val activeSheetRemote = manualUpdateSheetRemote
+        ?: available?.takeIf { dismissedUpdateTag != it.remote.tag }?.remote
+
+    if (activeSheetRemote != null && !isPlayerScreen) {
+        UpdateReleaseSheet(
+            currentVersionName = available?.currentVersionName ?: BuildConfig.VERSION_NAME,
+            currentVersionCode = available?.currentVersionCode ?: BuildConfig.VERSION_CODE,
+            remote = activeSheetRemote,
+            onDismiss = {
+                manualUpdateSheetRemote = null
+                viewModel.dismissUpdateDialog(activeSheetRemote.tag)
             },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.openUpdateDownload(available.remote)
-                    viewModel.dismissUpdateDialog(available.remote.tag)
-                }) {
-                    Text("Download")
-                }
+            onDownloadClick = {
+                viewModel.openUpdateDownload(activeSheetRemote)
+                manualUpdateSheetRemote = null
+                viewModel.dismissUpdateDialog(activeSheetRemote.tag)
             },
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissUpdateDialog(available.remote.tag) }) {
-                    Text("Later")
-                }
+            onOpenReleasePage = {
+                viewModel.openUpdateReleasePage(activeSheetRemote)
             }
         )
     }

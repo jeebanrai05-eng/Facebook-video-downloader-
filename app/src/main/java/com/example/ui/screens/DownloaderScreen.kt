@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,15 +21,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,11 +60,13 @@ import com.example.core.DeviceMediaCapabilities
 import com.example.data.local.DownloadItemEntity
 import com.example.data.model.DownloadStatus
 import com.example.ui.AnalysisUiState
+import com.example.ui.components.ActiveDownloadCard
 import com.example.ui.components.AmoledGlassCard
 import com.example.ui.components.FacebookWebCaptureSheet
+import com.example.ui.components.OverlayMediaPill
 import com.example.ui.components.QualityInfoPanel
-import com.example.ui.components.SpectrumProgressBar
 import com.example.ui.components.TelemetryBadge
+import com.example.ui.components.VideoSearchingPanel
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.HdrGold
 import com.example.ui.theme.LocalAppColors
@@ -75,8 +80,14 @@ fun DownloaderScreen(
     capabilities: DeviceMediaCapabilities,
     onUrlChange: (String) -> Unit,
     onAnalyze: () -> Unit,
+    onCancelAnalyze: () -> Unit,
+    onClearUrl: () -> Unit,
     onSelectStream: (String) -> Unit,
     onDownloadSelected: () -> Unit,
+    onPauseDownload: (String) -> Unit,
+    onResumeDownload: (String) -> Unit,
+    onRetryDownload: (String) -> Unit,
+    onCancelDownload: (String) -> Unit,
     onWebCapture: (String, String, List<String>) -> Unit,
     onPickDeviceVideo: () -> Unit,
     onNavigateToLibrary: () -> Unit,
@@ -87,6 +98,12 @@ fun DownloaderScreen(
     val accents = LocalAppColors.current
     var showBrowserSheet by remember { mutableStateOf(false) }
 
+    val detectedHost = remember(urlInput) {
+        val trimmed = urlInput.trim()
+        if (trimmed.isBlank()) null
+        else runCatching { Uri.parse(if (trimmed.startsWith("http")) trimmed else "https://$trimmed").host?.removePrefix("www.") }.getOrNull()
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -95,7 +112,7 @@ fun DownloaderScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Hero Cinema Banner (dark scrim keeps banner artwork & white typography crisp in Light & Dark modes)
+        // Hero Cinema Banner
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -123,20 +140,20 @@ fun DownloaderScreen(
                     modifier = Modifier.align(Alignment.BottomStart),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (capabilities.supports8kHardwareDecode) {
-                            TelemetryBadge("8K HW", ElectricCyan)
+                            OverlayMediaPill("8K HW", ElectricCyan)
                         } else if (capabilities.supports4kHardwareDecode) {
-                            TelemetryBadge("4K HW", ElectricCyan)
+                            OverlayMediaPill("4K HW", ElectricCyan)
                         }
                         if (capabilities.displayHdrTypes.isNotEmpty()) {
-                            TelemetryBadge(
+                            OverlayMediaPill(
                                 capabilities.displayHdrTypes.first().badge + " DISPLAY",
                                 HdrGold
                             )
                         }
-                        TelemetryBadge("${capabilities.maxRefreshRateHz}Hz", SpectrumViolet)
-                        TelemetryBadge("v${BuildConfig.VERSION_NAME}", ElectricCyan)
+                        OverlayMediaPill("${capabilities.maxRefreshRateHz}Hz", SpectrumViolet)
+                        OverlayMediaPill("v${BuildConfig.VERSION_NAME}", ElectricCyan)
                     }
                     Text(
                         text = stringResource(R.string.app_name),
@@ -152,19 +169,30 @@ fun DownloaderScreen(
             }
         }
 
-        // URL Input & Inspector Controls
-        AmoledGlassCard {
-            Text(
-                text = "Analyze Stream Quality",
-                style = MaterialTheme.typography.titleMedium,
-                color = scheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Probes real resolution, FPS, HDR metadata, codec, bitrate, and size before downloading.",
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant
-            )
+        // Modern Stream Inspector Card
+        AmoledGlassCard(highlightAccent = urlInput.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Stream Quality Inspector",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface
+                    )
+                    Text(
+                        text = "Paste a link to inspect real resolution, FPS, HDR10/HLG, codec, and size.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+                if (!detectedHost.isNullOrBlank()) {
+                    TelemetryBadge(detectedHost, accents.cyanAccent)
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             OutlinedTextField(
@@ -175,6 +203,16 @@ fun DownloaderScreen(
                         text = stringResource(R.string.url_input_hint),
                         color = accents.textMuted
                     )
+                },
+                leadingIcon = {
+                    Icon(Icons.Default.Link, contentDescription = null, tint = scheme.primary)
+                },
+                trailingIcon = {
+                    if (urlInput.isNotBlank()) {
+                        IconButton(onClick = onClearUrl) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear link", tint = accents.textMuted)
+                        }
+                    }
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -203,6 +241,7 @@ fun DownloaderScreen(
                         val text = clipboard.getText()?.text?.trim().orEmpty()
                         if (text.isNotEmpty()) {
                             onUrlChange(text)
+                            onAnalyze()
                         }
                     },
                     modifier = Modifier
@@ -212,7 +251,7 @@ fun DownloaderScreen(
                 ) {
                     Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.btn_paste))
+                    Text("Paste & Find")
                 }
 
                 Button(
@@ -228,18 +267,10 @@ fun DownloaderScreen(
                         contentColor = scheme.onPrimary
                     )
                 ) {
-                    if (analysisState is AnalysisUiState.Loading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = scheme.onPrimary,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (analysisState is AnalysisUiState.Loading) "Probing..." else stringResource(R.string.btn_analyze),
+                        text = if (analysisState is AnalysisUiState.Loading) "Searching..." else stringResource(R.string.btn_analyze),
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -276,6 +307,21 @@ fun DownloaderScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(stringResource(R.string.btn_pick_video), maxLines = 1)
                 }
+            }
+        }
+
+        // Modern Advanced Searching Radar Panel after pasting link
+        AnimatedVisibility(
+            visible = analysisState is AnalysisUiState.Loading,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            val loading = analysisState as? AnalysisUiState.Loading
+            if (loading != null) {
+                VideoSearchingPanel(
+                    targetUrl = loading.url,
+                    onCancel = onCancelAnalyze
+                )
             }
         }
 
@@ -324,40 +370,38 @@ fun DownloaderScreen(
         }
 
         val downloading = activeQueue.filter {
-            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.VERIFYING
+            it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.QUEUED ||
+                it.status == DownloadStatus.VERIFYING ||
+                it.status == DownloadStatus.PAUSED
         }
         if (downloading.isNotEmpty()) {
-            val top = downloading.first()
-            AmoledGlassCard(highlightAccent = false) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Active Queue (${downloading.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = scheme.primary
-                    )
-                    OutlinedButton(
-                        onClick = onNavigateToLibrary,
-                        modifier = Modifier.height(40.dp),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("View Queue")
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = top.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurface,
-                    maxLines = 1
+                    text = "Live Download Engine (${downloading.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onBackground
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                SpectrumProgressBar(
-                    progress = top.progressFraction,
-                    indeterminate = top.totalBytes <= 0L
+                OutlinedButton(
+                    onClick = onNavigateToLibrary,
+                    modifier = Modifier.height(40.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Open Queue")
+                }
+            }
+
+            downloading.take(2).forEach { activeItem ->
+                ActiveDownloadCard(
+                    item = activeItem,
+                    onPause = { onPauseDownload(activeItem.id) },
+                    onResume = { onResumeDownload(activeItem.id) },
+                    onRetry = { onRetryDownload(activeItem.id) },
+                    onCancel = { onCancelDownload(activeItem.id) }
                 )
             }
         }

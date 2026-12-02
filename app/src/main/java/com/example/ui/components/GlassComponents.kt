@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,11 +22,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -33,6 +38,8 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HdrOn
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
@@ -48,8 +55,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -71,27 +81,26 @@ fun AmoledGlassCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val accents = LocalAppColors.current
-    val scheme = MaterialTheme.colorScheme
     val borderBrush = if (highlightAccent) {
         Brush.linearGradient(
             listOf(
-                accents.cyanAccent.copy(alpha = 0.65f),
-                accents.cobaltAccent.copy(alpha = 0.45f),
-                accents.violetAccent.copy(alpha = 0.55f)
+                accents.cyanAccent.copy(alpha = 0.72f),
+                accents.cobaltAccent.copy(alpha = 0.50f),
+                accents.violetAccent.copy(alpha = 0.60f)
             )
         )
     } else {
-        Brush.linearGradient(listOf(accents.cardBorder, accents.cardBorder.copy(alpha = 0.5f)))
+        Brush.linearGradient(listOf(accents.cardBorder, accents.cardBorder.copy(alpha = 0.45f)))
     }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, borderBrush, RoundedCornerShape(20.dp)),
-        shape = RoundedCornerShape(20.dp),
+            .border(1.dp, borderBrush, RoundedCornerShape(22.dp)),
+        shape = RoundedCornerShape(22.dp),
         color = accents.glassSurface,
-        tonalElevation = if (accents.isDark) 0.dp else 2.dp,
-        shadowElevation = if (accents.isDark) 0.dp else 2.dp
+        tonalElevation = if (accents.isDark) 0.dp else 3.dp,
+        shadowElevation = if (accents.isDark) 0.dp else 3.dp
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -118,6 +127,29 @@ fun TelemetryBadge(
             style = MaterialTheme.typography.labelSmall,
             color = accentColor,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun OverlayMediaPill(
+    text: String,
+    accentColor: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xB8090D16))
+            .border(0.75.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = accentColor,
+            fontWeight = FontWeight.Bold,
             maxLines = 1
         )
     }
@@ -153,10 +185,19 @@ fun SpectrumProgressBar(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "shimmer_float"
+    )
+    val sweep by transition.animateFloat(
+        initialValue = -0.3f,
+        targetValue = 1.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "bar_sweep"
     )
 
     val barBrush = Brush.horizontalGradient(
@@ -166,27 +207,97 @@ fun SpectrumProgressBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(8.dp)
+            .height(9.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         if (indeterminate) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.35f + (shimmerOffset * 0.45f))
-                    .height(8.dp)
+                    .fillMaxWidth(0.32f + (shimmerOffset * 0.50f))
+                    .height(9.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(barBrush)
             )
         } else {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(animatedProgress)
-                    .height(8.dp)
+                    .fillMaxWidth(animatedProgress.coerceAtLeast(0.01f))
+                    .height(9.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(barBrush)
-            )
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val x = size.width * sweep
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.28f),
+                        radius = size.height * 2.2f,
+                        center = Offset(x, size.height / 2f)
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+fun RadialProgressGauge(
+    progress: Float,
+    indeterminate: Boolean,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
+        label = "radial_progress"
+    )
+    val transition = rememberInfiniteTransition(label = "radial_spin")
+    val startAngle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "spin_angle"
+    )
+
+    Box(modifier = modifier.size(52.dp), contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 5.dp.toPx()
+            drawArc(
+                color = scheme.surfaceVariant,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+            if (indeterminate) {
+                drawArc(
+                    color = accentColor,
+                    startAngle = startAngle,
+                    sweepAngle = 110f,
+                    useCenter = false,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                )
+            } else {
+                drawArc(
+                    color = accentColor,
+                    startAngle = -90f,
+                    sweepAngle = (animatedProgress * 360f).coerceAtLeast(6f),
+                    useCenter = false,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                )
+            }
+        }
+        Text(
+            text = if (indeterminate) "•••" else "${(animatedProgress * 100).toInt()}%",
+            style = MonoTelemetryStyle,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface
+        )
     }
 }
 
@@ -208,110 +319,140 @@ fun QualityInfoPanel(
         modifier = modifier.testTag("quality_info_panel"),
         highlightAccent = true
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        // Cinema Thumbnail Header
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(scheme.surfaceVariant)
         ) {
             if (!media.thumbnailUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = media.thumbnailUrl,
                     contentDescription = "Video thumbnail",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(width = 96.dp, height = 64.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(scheme.surfaceVariant)
+                    modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(width = 96.dp, height = 64.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(scheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.HighQuality,
                         contentDescription = null,
-                        tint = accents.cyanAccent
+                        tint = accents.cyanAccent,
+                        modifier = Modifier.size(44.dp)
                     )
                 }
             }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = media.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = scheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${media.author} • ${FormatUtils.formatDuration(media.durationMs)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = media.extractionSource,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accents.cyanAccent
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x22000000), Color(0xCC060912))
+                        )
+                    )
+                    .padding(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.align(Alignment.TopStart),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OverlayMediaPill(selected.tierLabel, Color(0xFF4DE8FF))
+                    OverlayMediaPill(selected.hdrFormat.badge, if (selected.hdrFormat.isHdr) Color(0xFFFFCA28) else Color.White)
+                    OverlayMediaPill(selected.fpsLabel, Color(0xFFC4B5FD))
+                }
+                if (media.durationMs > 0L) {
+                    OverlayMediaPill(
+                        text = FormatUtils.formatDuration(media.durationMs),
+                        accentColor = Color.White,
+                        modifier = Modifier.align(Alignment.BottomEnd)
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(end = 68.dp)
+                ) {
+                    Text(
+                        text = media.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${media.author} • ${media.extractionSource}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFD5E1F2),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TelemetryBadge(
-                text = selected.tierLabel,
-                accentColor = when (selected.qualityTier) {
-                    QualityTier.UHD_8K, QualityTier.UHD_4K -> accents.cyanAccent
-                    QualityTier.QHD_2K, QualityTier.FHD_1080P -> accents.cobaltAccent
-                    else -> scheme.onSurfaceVariant
-                }
-            )
-            HdrBadge(hdrFormat = selected.hdrFormat)
-            TelemetryBadge(text = selected.fpsLabel, accentColor = accents.violetAccent)
-            TelemetryBadge(text = selected.fileExtension.uppercase(), accentColor = accents.successAccent)
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(scheme.surfaceVariant)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SpecRow(Icons.Default.HighQuality, "Resolution", "${selected.resolutionLabel} (${selected.qualityTier.displayName})")
-            SpecRow(Icons.Default.Speed, "Frame Rate", selected.fpsLabel)
-            SpecRow(Icons.Default.HdrOn, "HDR / Color", "${selected.colorSpaceLabel} • ${selected.bitDepth}-bit")
-            SpecRow(Icons.Default.Memory, "Video Codec", selected.videoCodec)
-            SpecRow(Icons.Default.GraphicEq, "Audio Codec", selected.audioCodec)
-            SpecRow(Icons.Default.Speed, "Bitrate", FormatUtils.formatBitrate(selected.bitrateBps))
-            SpecRow(
-                Icons.Default.Storage,
-                "Est. Download Size",
-                if (selected.fileSizeBytes > 0L) FormatUtils.formatBytes(selected.fileSizeBytes) else "Server streaming size"
-            )
-            SpecRow(Icons.Default.Shield, "Watermark Policy", "Original Bitstream • Zero Added Watermark")
+        // 2-Column Telemetry Matrix
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SpecMetricTile(
+                    icon = Icons.Default.HighQuality,
+                    label = "Resolution",
+                    value = selected.resolutionLabel,
+                    modifier = Modifier.weight(1f)
+                )
+                SpecMetricTile(
+                    icon = Icons.Default.Speed,
+                    label = "Frame Rate",
+                    value = selected.fpsLabel,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SpecMetricTile(
+                    icon = Icons.Default.HdrOn,
+                    label = "HDR / Color",
+                    value = "${selected.hdrFormat.badge} • ${selected.bitDepth}b",
+                    modifier = Modifier.weight(1f)
+                )
+                SpecMetricTile(
+                    icon = Icons.Default.Storage,
+                    label = "Est. Size",
+                    value = if (selected.fileSizeBytes > 0L) FormatUtils.formatBytes(selected.fileSizeBytes) else selected.fileExtension.uppercase(),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SpecMetricTile(
+                    icon = Icons.Default.Memory,
+                    label = "Video / Audio",
+                    value = "${selected.videoCodec} / ${selected.audioCodec}",
+                    modifier = Modifier.weight(1f)
+                )
+                SpecMetricTile(
+                    icon = Icons.Default.GraphicEq,
+                    label = "Bitrate",
+                    value = FormatUtils.formatBitrate(selected.bitrateBps),
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    (if (selected.isHardwareSupported) accents.successAccent else accents.warningAccent)
+                        .copy(alpha = 0.11f)
+                )
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = if (selected.isHardwareSupported) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
@@ -322,8 +463,10 @@ fun QualityInfoPanel(
             Text(
                 text = selected.hardwareNote,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (selected.isHardwareSupported) accents.successAccent else accents.warningAccent
+                color = if (selected.isHardwareSupported) accents.successAccent else accents.warningAccent,
+                modifier = Modifier.weight(1f)
             )
+            TelemetryBadge("NO WATERMARK", accents.successAccent)
         }
 
         if (media.streams.size > 1) {
@@ -340,23 +483,30 @@ fun QualityInfoPanel(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { onSelectStream(stream.id) }
                             .testTag("stream_option_${stream.qualityTier.name.lowercase()}"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) accents.cobaltAccent.copy(alpha = 0.14f) else scheme.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) scheme.primary.copy(alpha = 0.12f) else scheme.surfaceVariant,
                         border = BorderStroke(
-                            1.dp,
-                            if (isSelected) accents.cyanAccent else accents.cardBorder
+                            1.2.dp,
+                            if (isSelected) scheme.primary else accents.cardBorder
                         )
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            Icon(
+                                imageVector = if (isSelected) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (isSelected) scheme.primary else accents.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = stream.tierLabel,
@@ -370,10 +520,9 @@ fun QualityInfoPanel(
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
+                            TelemetryBadge(
                                 text = if (stream.fileSizeBytes > 0L) FormatUtils.formatBytes(stream.fileSizeBytes) else stream.fileExtension.uppercase(),
-                                style = MonoTelemetryStyle,
-                                color = if (isSelected) accents.cyanAccent else accents.textMuted
+                                accentColor = if (isSelected) scheme.primary else accents.textMuted
                             )
                         }
                     }
@@ -411,41 +560,41 @@ fun QualityInfoPanel(
 }
 
 @Composable
-private fun SpecRow(
+fun SpecMetricTile(
     icon: ImageVector,
     label: String,
-    value: String
+    value: String,
+    modifier: Modifier = Modifier
 ) {
     val accents = LocalAppColors.current
     val scheme = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(scheme.surfaceVariant)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(scheme.primary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accents.textMuted,
-                modifier = Modifier.size(16.dp)
-            )
+            Icon(icon, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(15.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, style = MaterialTheme.typography.labelSmall, color = accents.textMuted, maxLines = 1)
             Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant
+                text = value,
+                style = MonoTelemetryStyle,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MonoTelemetryStyle,
-            color = scheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }

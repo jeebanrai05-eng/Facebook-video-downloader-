@@ -96,10 +96,10 @@ class DownloaderProTest {
 
     @Test
     fun updateComparisonCorrectlyDetectsNewerVersions() {
-        assertFalse(AppUpdateChecker.isUpdateAvailable(2, "1.0.1", 2, "1.0.1"))
-        assertTrue(AppUpdateChecker.isUpdateAvailable(3, "1.0.2", 2, "1.0.1"))
-        assertTrue(AppUpdateChecker.isUpdateAvailable(2, "1.0.2", 2, "1.0.1"))
-        assertFalse(AppUpdateChecker.isUpdateAvailable(1, "1.0.0", 2, "1.0.1"))
+        assertFalse(AppUpdateChecker.isUpdateAvailable(3, "1.0.2", 3, "1.0.2"))
+        assertTrue(AppUpdateChecker.isUpdateAvailable(4, "1.0.3", 3, "1.0.2"))
+        assertTrue(AppUpdateChecker.isUpdateAvailable(0, "1.0.3", 3, "1.0.2"))
+        assertFalse(AppUpdateChecker.isUpdateAvailable(2, "1.0.1", 3, "1.0.2"))
         assertTrue(AppUpdateChecker.compareSemver("v1.0.10", "v1.0.2") > 0)
     }
 }

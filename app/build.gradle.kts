@@ -16,8 +16,13 @@ android {
     applicationId = "com.aistudio.facebookdownloader.pro"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.0.1"
+    versionCode = 3
+    versionName = "1.0.2"
+
+    val releaseRepo = System.getenv("GITHUB_REPOSITORY")
+      ?.takeIf { it.isNotBlank() && it.contains("/") }
+      ?: ""
+    buildConfigField("String", "GITHUB_REPOSITORY", "\"$releaseRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

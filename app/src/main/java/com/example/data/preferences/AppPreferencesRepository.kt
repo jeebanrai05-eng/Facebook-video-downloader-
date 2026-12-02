@@ -24,14 +24,8 @@ data class EngineSettings(
     val autoResumeOnNetworkRecovery: Boolean = true,
     val wifiOnlyDownloads: Boolean = false,
     val autoExportToGallery: Boolean = true,
-    val themeMode: ThemeMode = ThemeMode.LIGHT,
-    val updateFeedUrl: String = DEFAULT_UPDATE_FEED_URL
-) {
-    companion object {
-        const val DEFAULT_UPDATE_FEED_URL =
-            "https://raw.githubusercontent.com/jeebanrai05/FacebookDownloaderPro/main/version.json"
-    }
-}
+    val themeMode: ThemeMode = ThemeMode.LIGHT
+)
 
 class AppPreferencesRepository(private val context: Context) {
 
@@ -41,21 +35,17 @@ class AppPreferencesRepository(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val AUTO_EXPORT_GALLERY = booleanPreferencesKey("auto_export_gallery")
         val THEME_MODE = stringPreferencesKey("theme_mode")
-        val UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
     }
 
     val settingsFlow: Flow<EngineSettings> = context.dataStore.data.map { prefs ->
         val rawTheme = prefs[Keys.THEME_MODE] ?: ThemeMode.LIGHT.name
         val themeMode = runCatching { ThemeMode.valueOf(rawTheme) }.getOrDefault(ThemeMode.LIGHT)
-        val feedUrl = prefs[Keys.UPDATE_FEED_URL]?.takeIf { it.isNotBlank() }
-            ?: EngineSettings.DEFAULT_UPDATE_FEED_URL
         EngineSettings(
             maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT] ?: 2).coerceIn(1, 4),
             autoResumeOnNetworkRecovery = prefs[Keys.AUTO_RESUME_NETWORK] ?: true,
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: false,
             autoExportToGallery = prefs[Keys.AUTO_EXPORT_GALLERY] ?: true,
-            themeMode = themeMode,
-            updateFeedUrl = feedUrl
+            themeMode = themeMode
         )
     }
 
@@ -77,10 +67,5 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
-    }
-
-    suspend fun setUpdateFeedUrl(url: String) {
-        val cleaned = url.trim().ifBlank { EngineSettings.DEFAULT_UPDATE_FEED_URL }
-        context.dataStore.edit { it[Keys.UPDATE_FEED_URL] = cleaned }
     }
 }
