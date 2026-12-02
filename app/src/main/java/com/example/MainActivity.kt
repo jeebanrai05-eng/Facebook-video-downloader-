@@ -84,6 +84,7 @@ import com.example.ui.theme.FacebookDownloaderProTheme
 import com.example.ui.theme.LocalAppColors
 import com.example.update.RemoteVersionInfo
 import com.example.update.UpdateCheckState
+import com.example.update.UpdateNotifier
 
 object AppRoutes {
     const val DOWNLOADER = "downloader"
@@ -108,12 +109,13 @@ class MainActivity : ComponentActivity() {
     private var isPlayerActive = false
     private var isInPipModeState by mutableStateOf(false)
     private var sharedUrlState by mutableStateOf<String?>(null)
+    private var openUpdateSheetSignal by mutableStateOf(false)
 
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        extractSharedUrl(intent)
+        handleIncomingIntent(intent)
 
         setContent {
             val windowSizeClass = calculateWindowSizeClass(this)
@@ -126,7 +128,9 @@ class MainActivity : ComponentActivity() {
                     useNavRail = useNavRail,
                     isInPipMode = isInPipModeState,
                     sharedUrl = sharedUrlState,
+                    openUpdateSignal = openUpdateSheetSignal,
                     onConsumeSharedUrl = { sharedUrlState = null },
+                    onConsumeOpenUpdateSignal = { openUpdateSheetSignal = false },
                     onPlayerRouteActive = { active -> isPlayerActive = active },
                     onPipEntered = { isInPipModeState = true },
                     viewModel = mainViewModel
@@ -137,7 +141,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        extractSharedUrl(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onUserLeaveHint() {
@@ -160,7 +164,10 @@ class MainActivity : ComponentActivity() {
         isInPipModeState = isInPictureInPictureMode
     }
 
-    private fun extractSharedUrl(intent: Intent?) {
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UpdateNotifier.EXTRA_OPEN_UPDATE_SHEET, false) == true) {
+            openUpdateSheetSignal = true
+        }
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             if (!sharedText.isNullOrBlank()) {
@@ -176,7 +183,9 @@ private fun FacebookDownloaderRoot(
     useNavRail: Boolean,
     isInPipMode: Boolean,
     sharedUrl: String?,
+    openUpdateSignal: Boolean,
     onConsumeSharedUrl: () -> Unit,
+    onConsumeOpenUpdateSignal: () -> Unit,
     onPlayerRouteActive: (Boolean) -> Unit,
     onPipEntered: () -> Unit,
     viewModel: MainViewModel
@@ -201,11 +210,25 @@ private fun FacebookDownloaderRoot(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var manualUpdateSheetRemote by remember { mutableStateOf<RemoteVersionInfo?>(null) }
+    var notificationsEnabled by remember { mutableStateOf(UpdateNotifier.hasNotificationPermission(context)) }
 
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
             viewModel.analyzeUrl(sharedUrl)
             onConsumeSharedUrl()
+        }
+    }
+
+    LaunchedEffect(openUpdateSignal) {
+        if (openUpdateSignal) {
+            viewModel.reopenUpdatePrompt()
+            val availableRemote = (updateState as? UpdateCheckState.UpdateAvailable)?.remote
+            if (availableRemote != null) {
+                manualUpdateSheetRemote = availableRemote
+            } else {
+                viewModel.checkForUpdates()
+            }
+            onConsumeOpenUpdateSignal()
         }
     }
 
@@ -238,9 +261,27 @@ private fun FacebookDownloaderRoot(
         }
     }
 
+    val updateAlertPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsEnabled = granted || UpdateNotifier.hasNotificationPermission(context)
+        if (notificationsEnabled) {
+            viewModel.notifyPendingUpdateIfPermitted()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !UpdateNotifier.hasNotificationPermission(context)
+        ) {
+            updateAlertPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { granted ->
+        notificationsEnabled = granted || UpdateNotifier.hasNotificationPermission(context)
         viewModel.startSelectedDownload()
     }
 
@@ -493,9 +534,14 @@ private fun FacebookDownloaderRoot(
                     composable(AppRoutes.DIAGNOSTICS) {
                         DiagnosticsScreen(
                             capabilities = viewModel.deviceCapabilities,
-                            signingInfo = viewModel.signingInfo,
                             settings = engineSettings,
                             updateState = updateState,
+                            updateNotificationsEnabled = notificationsEnabled,
+                            onRequestUpdateNotifications = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    updateAlertPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
                             onMaxConcurrentChange = viewModel::setMaxConcurrentDownloads,
                             onAutoResumeChange = viewModel::setAutoResumeOnNetworkRecovery,
                             onWifiOnlyChange = viewModel::setWifiOnlyDownloads,

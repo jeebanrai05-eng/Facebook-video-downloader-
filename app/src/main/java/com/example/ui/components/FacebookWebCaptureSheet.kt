@@ -150,6 +150,14 @@ fun FacebookWebCaptureSheet(
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                isLoading = true
+                                if (!url.isNullOrBlank() && url != currentUrl) {
+                                    currentUrl = url
+                                    interceptedStreams.clear()
+                                }
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 isLoading = false
                                 if (!url.isNullOrBlank()) currentUrl = url

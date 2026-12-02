@@ -24,7 +24,8 @@ data class EngineSettings(
     val autoResumeOnNetworkRecovery: Boolean = true,
     val wifiOnlyDownloads: Boolean = false,
     val autoExportToGallery: Boolean = true,
-    val themeMode: ThemeMode = ThemeMode.LIGHT
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val lastNotifiedUpdateTag: String = ""
 )
 
 class AppPreferencesRepository(private val context: Context) {
@@ -35,6 +36,7 @@ class AppPreferencesRepository(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val AUTO_EXPORT_GALLERY = booleanPreferencesKey("auto_export_gallery")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val LAST_NOTIFIED_UPDATE_TAG = stringPreferencesKey("last_notified_update_tag")
     }
 
     val settingsFlow: Flow<EngineSettings> = context.dataStore.data.map { prefs ->
@@ -45,7 +47,8 @@ class AppPreferencesRepository(private val context: Context) {
             autoResumeOnNetworkRecovery = prefs[Keys.AUTO_RESUME_NETWORK] ?: true,
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY] ?: false,
             autoExportToGallery = prefs[Keys.AUTO_EXPORT_GALLERY] ?: true,
-            themeMode = themeMode
+            themeMode = themeMode,
+            lastNotifiedUpdateTag = prefs[Keys.LAST_NOTIFIED_UPDATE_TAG].orEmpty()
         )
     }
 
@@ -67,5 +70,9 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setLastNotifiedUpdateTag(tag: String) {
+        context.dataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_TAG] = tag }
     }
 }

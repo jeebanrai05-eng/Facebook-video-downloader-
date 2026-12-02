@@ -13,4 +13,6 @@
     <string name="btn_download_now">Download Original</string>
     <string name="download_channel_name">Video Downloads</string>
     <string name="download_channel_desc">Shows live download progress, speed, and completion status.</string>
+    <string name="update_channel_name">App Updates</string>
+    <string name="update_channel_desc">Notifies you when a new version of Facebook Downloader Pro is available.</string>
 </resources>

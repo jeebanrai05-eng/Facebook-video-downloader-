@@ -98,8 +98,34 @@ class DownloaderProTest {
     fun updateComparisonCorrectlyDetectsNewerVersions() {
         assertFalse(AppUpdateChecker.isUpdateAvailable(3, "1.0.2", 3, "1.0.2"))
         assertTrue(AppUpdateChecker.isUpdateAvailable(4, "1.0.3", 3, "1.0.2"))
+        assertFalse(AppUpdateChecker.isUpdateAvailable(4, "1.0.3", 4, "1.0.3"))
+        assertTrue(AppUpdateChecker.isUpdateAvailable(5, "1.0.4", 4, "1.0.3"))
         assertTrue(AppUpdateChecker.isUpdateAvailable(0, "1.0.3", 3, "1.0.2"))
         assertFalse(AppUpdateChecker.isUpdateAvailable(2, "1.0.1", 3, "1.0.2"))
         assertTrue(AppUpdateChecker.compareSemver("v1.0.10", "v1.0.2") > 0)
+    }
+
+    @Test
+    fun facebookVideoIdExtractionIsolatesRequestedTargetId() {
+        assertEquals(
+            "123456789012345",
+            VideoStreamExtractor.extractFacebookVideoId("https://www.facebook.com/reel/123456789012345/?s=single")
+        )
+        assertEquals(
+            "987654321098765",
+            VideoStreamExtractor.extractFacebookVideoId("https://www.facebook.com/watch/?v=987654321098765&ref=sharing")
+        )
+        assertEquals(
+            "555666777888",
+            VideoStreamExtractor.extractFacebookVideoId("https://www.facebook.com/creator/videos/555666777888/")
+        )
+        assertNull(VideoStreamExtractor.extractFacebookVideoId("https://fb.watch/abc123/"))
+    }
+
+    @Test
+    fun htmlEntityDecodingResolvesHexAndDecimalCharacters() {
+        val raw = "46K views &#xb7; 8.9K reactions | &#x909;&#x939;&#x93e;&#x915;&#x94b;"
+        assertEquals("46K views · 8.9K reactions | उहाको", VideoStreamExtractor.decodeHtmlEntities(raw))
+        assertEquals("Hello & 'World'", VideoStreamExtractor.decodeHtmlEntities("Hello &amp; &#039;World&#x27;"))
     }
 }

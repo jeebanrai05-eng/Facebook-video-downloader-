@@ -364,7 +364,15 @@ class DownloadEngine(
                     )
                 } else null
 
+                val posterPath = LocalMediaInspector.extractAndSavePosterThumbnail(
+                    context = context,
+                    id = item.id,
+                    localFilePath = finalFile.absolutePath,
+                    contentUri = galleryUri
+                )
+
                 val updated = item.copy(
+                    thumbnailUrl = posterPath ?: item.thumbnailUrl,
                     width = if (realW > 0) realW else item.width,
                     height = if (realH > 0) realH else item.height,
                     fps = if (realFps > 0f) realFps else item.fps,

@@ -1,19 +1,19 @@
 {
   "applicationId": "com.aistudio.facebookdownloader.pro",
-  "versionCode": 3,
-  "versionName": "1.0.2",
-  "tag": "v1.0.2",
+  "versionCode": 4,
+  "versionName": "1.0.3",
+  "tag": "v1.0.3",
   "minSdk": 26,
-  "apkName": "FacebookDownloaderPro-v1.0.2-release.apk",
+  "apkName": "FacebookDownloaderPro-v1.0.3-release.apk",
   "apkSizeBytes": 0,
-  "downloadUrl": "https://github.com/jeebanrai05-eng/Facebook-video-downloader/releases/download/v1.0.2/FacebookDownloaderPro-v1.0.2-release.apk",
-  "releasePageUrl": "https://github.com/jeebanrai05-eng/Facebook-video-downloader/releases/tag/v1.0.2",
+  "downloadUrl": "https://github.com/jeebanrai05-eng/Facebook-video-downloader/releases/download/v1.0.3/FacebookDownloaderPro-v1.0.3-release.apk",
+  "releasePageUrl": "https://github.com/jeebanrai05-eng/Facebook-video-downloader/releases/tag/v1.0.3",
   "sha256": "",
-  "signingKeyAlias": "upload",
-  "publishedAt": "2026-12-02T17:35:00Z",
+  "publishedAt": "2026-12-02T19:45:00Z",
   "releaseNotes": [
-    "Removed manual GitHub link setup: releases now auto-detect automatically from the official channel.",
-    "Modernized video link search analyzer with live multi-stage probing telemetry and cancel support.",
-    "Redesigned active download cards, Library media gallery, cinema HDR Player controls, and Update Center."
+    "Added system update notifications so users are alerted immediately when new releases arrive.",
+    "Fixed Facebook link extraction so pasted links always download the exact requested video instead of suggested reels.",
+    "Fixed video poster thumbnails in Library & decoded HTML entities in titles cleanly.",
+    "Kept signing certificate keys strictly private."
   ]
 }

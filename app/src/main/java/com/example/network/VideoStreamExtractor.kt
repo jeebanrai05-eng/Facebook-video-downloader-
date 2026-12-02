@@ -188,7 +188,11 @@ class VideoStreamExtractor(
             .filter { it.startsWith("http") }
             .map { CandidateStream(it, 0, 0, 0f, 0L, null, "Captured Stream") }
 
-        val combined = (parsed.candidates + extraCandidates).distinctBy { it.url }
+        val combined = if (parsed.candidates.isNotEmpty()) {
+            parsed.candidates.distinctBy { it.url }
+        } else {
+            extraCandidates.distinctBy { it.url }
+        }
         if (combined.isEmpty()) {
             return@withContext ExtractionResult.Error(
                 "No video stream detected yet on this page. Start playing the video inside the browser and tap Capture."
@@ -196,7 +200,7 @@ class VideoStreamExtractor(
         }
 
         val probed = coroutineScope {
-            combined.take(10).map { candidate ->
+            combined.take(8).map { candidate ->
                 async { probeSingleStream(candidate, capabilities, isOriginal = false) }
             }.awaitAll()
         }
@@ -252,8 +256,13 @@ class VideoStreamExtractor(
 
     private fun parseFacebookHtml(html: String, baseUrl: String): ParsedHtmlResult {
         val candidates = mutableListOf<CandidateStream>()
+        val canonicalUrl = extractMetaContent(html, "og:url")
+            ?: extractMetaContent(html, "al:android:url")
+            ?: Regex("""<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.get(1)
+        val targetVideoId = extractFacebookVideoId(baseUrl)
+            ?: canonicalUrl?.let { extractFacebookVideoId(it) }
 
-        // 1. JSON video fields commonly present in Facebook SSR HTML
         val jsonKeys = listOf(
             "browser_native_hd_url" to "Native HD",
             "playable_url_quality_hd" to "HD Stream",
@@ -264,42 +273,68 @@ class VideoStreamExtractor(
             "sd_src_no_ratelimit" to "SD",
             "sd_src" to "SD"
         )
-        for ((key, label) in jsonKeys) {
-            val regex = Regex(""""$key"\s*:\s*"((?:\\.|[^"\\])*)"""")
-            regex.findAll(html).forEach { match ->
-                val raw = unescapeJsonUrl(match.groupValues[1])
-                if (raw.startsWith("http")) {
-                    candidates += CandidateStream(raw, 0, 0, 0f, 0L, null, label)
+
+        // Scope extraction tightly to the requested target video node so suggested "Up Next" reels never hijack downloads
+        val scopedSlices = if (!targetVideoId.isNullOrBlank()) {
+            extractSlicesForVideoId(html, targetVideoId)
+        } else {
+            emptyList()
+        }
+
+        val activeSlices = if (scopedSlices.isNotEmpty()) {
+            scopedSlices
+        } else {
+            val firstAnchor = Regex(""""(?:browser_native_hd_url|browser_native_sd_url|playable_url_quality_hd|playable_url|hd_src)"\s*:""")
+                .find(html)?.range?.first
+            if (firstAnchor != null) {
+                val start = (firstAnchor - 3500).coerceAtLeast(0)
+                val end = (firstAnchor + 14_000).coerceAtMost(html.length)
+                listOf(html.substring(start, end))
+            } else {
+                emptyList()
+            }
+        }
+
+        for (slice in activeSlices) {
+            for ((key, label) in jsonKeys) {
+                val regex = Regex(""""$key"\s*:\s*"((?:\\.|[^"\\])*)"""")
+                val match = regex.find(slice)
+                if (match != null) {
+                    val raw = unescapeJsonUrl(match.groupValues[1])
+                    if (raw.startsWith("http")) {
+                        candidates += CandidateStream(raw, 0, 0, 0f, 0L, null, label)
+                    }
+                }
+            }
+
+            val unescapedSlice = slice.replace("\\u003C", "<")
+                .replace("\\u003E", ">")
+                .replace("\\/", "/")
+                .replace("&amp;", "&")
+            val mpdBlock = Regex("""<MPD\b.*?</MPD>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .find(unescapedSlice)?.value ?: unescapedSlice
+            val repRegex = Regex(
+                """<Representation[^>]*mimeType="video/[^"]*"[^>]*>.*?</Representation>""",
+                setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+            )
+            repRegex.findAll(mpdBlock).forEach { match ->
+                val block = match.value
+                val baseUrlMatch = Regex("""<BaseURL>([^<]+)</BaseURL>""").find(block)
+                if (baseUrlMatch != null) {
+                    val streamUrl = unescapeJsonUrl(baseUrlMatch.groupValues[1].trim())
+                    if (streamUrl.startsWith("http")) {
+                        val w = Regex("""width="(\d+)"""").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        val h = Regex("""height="(\d+)"""").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        val bw = Regex("""bandwidth="(\d+)"""").find(block)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                        val fps = Regex("""frameRate="(\d+(?:\.\d+)?)"""").find(block)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                        val codecs = Regex("""codecs="([^"]+)"""").find(block)?.groupValues?.get(1)
+                        candidates += CandidateStream(streamUrl, w, h, fps, bw, codecs, "DASH Video")
+                    }
                 }
             }
         }
 
-        // 2. DASH Representation blocks with explicit BaseURL (progressive video/mp4 segments)
-        val unescapedHtml = html.replace("\\u003C", "<")
-            .replace("\\u003E", ">")
-            .replace("\\/", "/")
-            .replace("&amp;", "&")
-        val repRegex = Regex(
-            """<Representation[^>]*mimeType="video/[^"]*"[^>]*>.*?</Representation>""",
-            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-        )
-        repRegex.findAll(unescapedHtml).forEach { match ->
-            val block = match.value
-            val baseUrlMatch = Regex("""<BaseURL>([^<]+)</BaseURL>""").find(block)
-            if (baseUrlMatch != null) {
-                val streamUrl = unescapeJsonUrl(baseUrlMatch.groupValues[1].trim())
-                if (streamUrl.startsWith("http")) {
-                    val w = Regex("""width="(\d+)"""").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                    val h = Regex("""height="(\d+)"""").find(block)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                    val bw = Regex("""bandwidth="(\d+)"""").find(block)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-                    val fps = Regex("""frameRate="(\d+(?:\.\d+)?)"""").find(block)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-                    val codecs = Regex("""codecs="([^"]+)"""").find(block)?.groupValues?.get(1)
-                    candidates += CandidateStream(streamUrl, w, h, fps, bw, codecs, "DASH Video")
-                }
-            }
-        }
-
-        // 3. OpenGraph meta tags
+        // OpenGraph meta tags strictly belong to the requested primary post
         val ogVideo = extractMetaContent(html, "og:video:secure_url")
             ?: extractMetaContent(html, "og:video")
             ?: extractMetaContent(html, "og:video:url")
@@ -326,6 +361,36 @@ class VideoStreamExtractor(
             thumbnailUrl = thumbnail,
             candidates = candidates
         )
+    }
+
+    private fun extractSlicesForVideoId(html: String, targetVideoId: String): List<String> {
+        val escapedId = Regex.escape(targetVideoId)
+        val idRegex = Regex(""""(?:video_id|id)"\s*:\s*"$escapedId"""")
+        val otherIdRegex = Regex(""""video_id"\s*:\s*"(\d+)"""")
+        val slices = mutableListOf<String>()
+
+        idRegex.findAll(html).take(4).forEach { match ->
+            val anchor = match.range.first
+            var start = (anchor - 4_500).coerceAtLeast(0)
+            var end = (anchor + 14_000).coerceAtMost(html.length)
+
+            // Trim slice boundaries at any neighboring foreign video_id so Up-Next streams stay excluded
+            otherIdRegex.findAll(html.substring(start, end)).forEach { other ->
+                val otherId = other.groupValues[1]
+                if (otherId != targetVideoId) {
+                    val absPos = start + other.range.first
+                    if (absPos < anchor && absPos + other.value.length > start) {
+                        start = absPos + other.value.length
+                    } else if (absPos > anchor && absPos < end) {
+                        end = absPos
+                    }
+                }
+            }
+            if (end > start) {
+                slices += html.substring(start, end)
+            }
+        }
+        return slices
     }
 
     private suspend fun probeSingleStream(
@@ -741,15 +806,51 @@ class VideoStreamExtractor(
             ).find(html)?.groupValues?.get(1)
         }
 
-        private fun decodeHtmlEntities(input: String): String {
-            return input
+        fun extractFacebookVideoId(url: String): String? {
+            val patterns = listOf(
+                Regex("""/reel/(\d+)"""),
+                Regex("""/videos/(?:[^/]+/)?(\d+)"""),
+                Regex("""/watch/?\?(?:[^#]*&)?v=(\d+)"""),
+                Regex("""[?&]v=(\d+)"""),
+                Regex("""/video/(\d+)""")
+            )
+            for (pattern in patterns) {
+                val match = pattern.find(url)
+                if (match != null) return match.groupValues[1]
+            }
+            return null
+        }
+
+        fun decodeHtmlEntities(input: String): String {
+            var out = input
                 .replace("&amp;", "&")
                 .replace("&quot;", "\"")
                 .replace("&#039;", "'")
                 .replace("&#x27;", "'")
+                .replace("&apos;", "'")
                 .replace("&lt;", "<")
                 .replace("&gt;", ">")
-                .trim()
+                .replace("&nbsp;", " ")
+                .replace("&middot;", "·")
+                .replace("&ndash;", "–")
+                .replace("&mdash;", "—")
+                .replace("&hellip;", "…")
+                .replace("&rsquo;", "’")
+                .replace("&lsquo;", "‘")
+                .replace("&rdquo;", "”")
+                .replace("&ldquo;", "“")
+
+            val hexRegex = Regex("""&#[xX]([0-9a-fA-F]+);""")
+            out = hexRegex.replace(out) { m ->
+                val cp = m.groupValues[1].toIntOrNull(16)
+                if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
+            }
+            val decRegex = Regex("""&#(\d+);""")
+            out = decRegex.replace(out) { m ->
+                val cp = m.groupValues[1].toIntOrNull()
+                if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
+            }
+            return out.trim()
         }
     }
 }

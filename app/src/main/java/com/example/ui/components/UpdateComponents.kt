@@ -31,11 +31,10 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,6 +69,8 @@ import com.example.update.UpdateCheckState
 @Composable
 fun AutoUpdateCard(
     updateState: UpdateCheckState,
+    notificationsEnabled: Boolean,
+    onRequestUpdateNotifications: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateCenter: (RemoteVersionInfo) -> Unit,
     onDownloadUpdate: (RemoteVersionInfo) -> Unit,
@@ -119,10 +120,29 @@ fun AutoUpdateCard(
                     )
                 }
             }
-            TelemetryBadge("AUTO DETECT", accents.cyanAccent)
+            TelemetryBadge(
+                text = if (notificationsEnabled) "ALERTS ON" else "AUTO DETECT",
+                accentColor = if (notificationsEnabled) accents.successAccent else accents.cyanAccent
+            )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        if (!notificationsEnabled) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onRequestUpdateNotifications,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .testTag("enable_update_alerts_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Enable Release Update Notifications")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         when (updateState) {
             is UpdateCheckState.Checking -> {
@@ -152,7 +172,7 @@ fun AutoUpdateCard(
                             color = accents.successAccent
                         )
                         Text(
-                            text = "Verified against ${updateState.channelLabel} (latest v${updateState.remoteVersionName}).",
+                            text = "Verified against official release channel (latest v${updateState.remoteVersionName}).",
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant
                         )
@@ -200,7 +220,7 @@ fun AutoUpdateCard(
                 ) {
                     Icon(Icons.Default.CloudSync, contentDescription = null, tint = scheme.primary)
                     Text(
-                        text = "Automatically checks the official signed release channel without manual links.",
+                        text = "Automatically checks for new updates and sends a system notification when ready.",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant
                     )
@@ -271,7 +291,7 @@ private fun UpdateCheckingPanel(stage: UpdateCheckStage) {
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Scanning Signed Releases...",
+                    text = "Scanning Official Releases...",
                     style = MaterialTheme.typography.titleSmall,
                     color = scheme.onSurface
                 )
@@ -427,7 +447,6 @@ fun UpdateReleaseSheet(
                 .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Gradient Release Header
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -445,7 +464,7 @@ fun UpdateReleaseSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFF4DE8FF), modifier = Modifier.size(20.dp))
-                        OverlayMediaPill("OFFICIAL SIGNED UPDATE", Color(0xFF4DE8FF))
+                        OverlayMediaPill("OFFICIAL RELEASE UPDATE", Color(0xFF4DE8FF))
                     }
                     Text(
                         text = "Facebook Downloader Pro v${remote.versionName}",
@@ -460,42 +479,12 @@ fun UpdateReleaseSheet(
                 }
             }
 
-            // Package & Signing Telemetry Grid
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SpecMetricTile(
-                    icon = Icons.Default.Storage,
-                    label = "Release APK Size",
-                    value = if (remote.apkSizeBytes > 0L) FormatUtils.formatBytes(remote.apkSizeBytes) else remote.apkName.ifBlank { "Signed APK" },
-                    modifier = Modifier.weight(1f)
-                )
-                SpecMetricTile(
-                    icon = Icons.Default.VerifiedUser,
-                    label = "Upload Key",
-                    value = remote.signingKeyAlias.ifBlank { "upload" },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (remote.sha256.isNotBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(scheme.surfaceVariant)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Shield, contentDescription = null, tint = accents.successAccent, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = "SHA-256: ${remote.sha256.take(36)}…",
-                        style = MonoTelemetryStyle,
-                        color = scheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            SpecMetricTile(
+                icon = Icons.Default.Storage,
+                label = "Release Package Size",
+                value = if (remote.apkSizeBytes > 0L) FormatUtils.formatBytes(remote.apkSizeBytes) else remote.apkName.ifBlank { "Official APK" },
+                modifier = Modifier.fillMaxWidth()
+            )
 
             if (remote.releaseNotes.isNotEmpty()) {
                 Column(
@@ -543,7 +532,7 @@ fun UpdateReleaseSheet(
             ) {
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Download Signed Release v${remote.versionName}", fontWeight = FontWeight.Bold)
+                Text("Download Official Release v${remote.versionName}", fontWeight = FontWeight.Bold)
             }
 
             Row(

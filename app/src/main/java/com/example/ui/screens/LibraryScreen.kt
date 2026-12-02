@@ -65,14 +65,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import coil.compose.AsyncImage
 import com.example.core.FormatUtils
 import com.example.data.local.DownloadItemEntity
 import com.example.data.model.QualityTier
@@ -82,6 +80,7 @@ import com.example.ui.components.HdrBadge
 import com.example.ui.components.OverlayMediaPill
 import com.example.ui.components.SpecMetricTile
 import com.example.ui.components.TelemetryBadge
+import com.example.ui.components.VideoPosterImage
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.HdrGold
 import com.example.ui.theme.LocalAppColors
@@ -480,19 +479,11 @@ private fun CompletedVideoCard(
                 .clickable(onClick = onPlay),
             contentAlignment = Alignment.Center
         ) {
-            val thumbModel = item.localFilePath?.let { File(it) }?.takeIf { it.exists() }
-                ?: item.mediaStoreUri
-                ?: item.thumbnailUrl
-            if (thumbModel != null) {
-                AsyncImage(
-                    model = thumbModel,
-                    contentDescription = "Thumbnail for ${item.title}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(42.dp))
-            }
+            VideoPosterImage(
+                item = item,
+                contentDescription = "Thumbnail for ${item.title}",
+                modifier = Modifier.fillMaxSize()
+            )
 
             Box(
                 modifier = Modifier

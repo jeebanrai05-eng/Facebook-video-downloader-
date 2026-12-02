@@ -216,6 +216,12 @@ class VideoTrimEngine(private val context: Context) {
                 displayName = safeName,
                 mimeType = "video/mp4"
             )
+            val posterPath = LocalMediaInspector.extractAndSavePosterThumbnail(
+                context = context,
+                id = exportId,
+                localFilePath = outputFile.absolutePath,
+                contentUri = galleryUri
+            )
             val now = System.currentTimeMillis()
             val trimmedDuration = (endMs - startMs).coerceAtLeast(0L)
             val fileSize = outputFile.length()
@@ -227,7 +233,7 @@ class VideoTrimEngine(private val context: Context) {
                     author = "Lossless Trim • No Watermark",
                     sourcePageUrl = sourceUri.toString(),
                     streamUrl = sourceUri.toString(),
-                    thumbnailUrl = galleryUri?.toString() ?: outputFile.toURI().toString(),
+                    thumbnailUrl = posterPath,
                     qualityTierName = QualityTier.fromDimensions(finalW, finalH).name,
                     isOriginalSource = true,
                     width = finalW,

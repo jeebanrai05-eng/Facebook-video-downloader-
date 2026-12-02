@@ -55,19 +55,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.core.FormatUtils
 import com.example.data.local.DownloadItemEntity
 import com.example.data.model.DownloadStatus
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.MonoTelemetryStyle
 import kotlinx.coroutines.delay
-import java.io.File
 
 @Composable
 fun VideoSearchingPanel(
@@ -313,18 +310,14 @@ fun ActiveDownloadCard(
                 }
             }
 
-            val thumbModel = item.localFilePath?.let { File(it) }?.takeIf { it.exists() } ?: item.thumbnailUrl
-            if (thumbModel != null) {
-                AsyncImage(
-                    model = thumbModel,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(width = 56.dp, height = 42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(scheme.surfaceVariant)
-                )
-            }
+            VideoPosterImage(
+                item = item,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(width = 56.dp, height = 42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(scheme.surfaceVariant)
+            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))

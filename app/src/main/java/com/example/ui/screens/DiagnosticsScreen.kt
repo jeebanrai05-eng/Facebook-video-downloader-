@@ -14,11 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -28,8 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
-import com.example.core.AppSigningInfo
 import com.example.core.DeviceMediaCapabilities
 import com.example.data.model.HdrFormat
 import com.example.data.preferences.EngineSettings
@@ -48,9 +43,10 @@ import kotlin.math.roundToInt
 @Composable
 fun DiagnosticsScreen(
     capabilities: DeviceMediaCapabilities,
-    signingInfo: AppSigningInfo,
     settings: EngineSettings,
     updateState: UpdateCheckState,
+    updateNotificationsEnabled: Boolean,
+    onRequestUpdateNotifications: () -> Unit,
     onMaxConcurrentChange: (Int) -> Unit,
     onAutoResumeChange: (Boolean) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
@@ -78,9 +74,10 @@ fun DiagnosticsScreen(
             color = scheme.onBackground
         )
 
-        // Auto-Detect Release Update Card (Zero manual GitHub link inputs)
         AutoUpdateCard(
             updateState = updateState,
+            notificationsEnabled = updateNotificationsEnabled,
+            onRequestUpdateNotifications = onRequestUpdateNotifications,
             onCheckForUpdates = onCheckForUpdates,
             onOpenUpdateCenter = onOpenUpdateCenter,
             onDownloadUpdate = onOpenUpdateDownload
@@ -117,45 +114,6 @@ fun DiagnosticsScreen(
                     )
                 }
             }
-        }
-
-        // Signing Certificate Key Match Card
-        AmoledGlassCard {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = accents.successAccent)
-                Text(
-                    text = "Signing Certificate Keys",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = scheme.onSurface
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Release Key Alias: upload • Package: ${BuildConfig.APPLICATION_ID}",
-                style = MonoTelemetryStyle,
-                color = scheme.primary
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Signer: ${if (signingInfo.isDebugSigned) "Debug Keystore (debugConfig)" else "Release Upload Keystore (upload)"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "SHA-256: ${signingInfo.sha256Fingerprint}",
-                style = MonoTelemetryStyle,
-                color = scheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "SHA-1: ${signingInfo.sha1Fingerprint}",
-                style = MonoTelemetryStyle,
-                color = scheme.onSurfaceVariant
-            )
         }
 
         // Display & HDR Capabilities

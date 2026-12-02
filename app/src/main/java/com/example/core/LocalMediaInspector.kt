@@ -1,6 +1,7 @@
 package com.example.core
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -15,6 +16,7 @@ import com.example.network.VideoStreamExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -111,14 +113,21 @@ object LocalMediaInspector {
         val tier = QualityTier.fromDimensions(width, height)
         val sha = computeUriSha256(context, uri)
         val now = System.currentTimeMillis()
+        val itemId = UUID.randomUUID().toString()
+        val posterPath = extractAndSavePosterThumbnail(
+            context = context,
+            id = itemId,
+            localFilePath = null,
+            contentUri = uri
+        )
 
         DownloadItemEntity(
-            id = UUID.randomUUID().toString(),
+            id = itemId,
             title = displayName.substringBeforeLast('.').ifBlank { "Device Video" },
             author = "Device Gallery",
             sourcePageUrl = uri.toString(),
             streamUrl = uri.toString(),
-            thumbnailUrl = uri.toString(),
+            thumbnailUrl = posterPath,
             qualityTierName = tier.name,
             isOriginalSource = true,
             width = width,
@@ -192,6 +201,57 @@ object LocalMediaInspector {
             }
             digest.digest().joinToString("") { "%02x".format(it) }
         }.getOrNull()
+    }
+
+    fun extractAndSavePosterThumbnail(
+        context: Context,
+        id: String,
+        localFilePath: String?,
+        contentUri: Uri?
+    ): String? {
+        val thumbsDir = File(context.filesDir, "thumbnails").apply { mkdirs() }
+        val outFile = File(thumbsDir, "$id.jpg")
+        if (outFile.exists() && outFile.length() > 0L) {
+            return outFile.absolutePath
+        }
+
+        val retriever = MediaMetadataRetriever()
+        var bitmap: Bitmap? = null
+        try {
+            val file = localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+            when {
+                file != null -> retriever.setDataSource(file.absolutePath)
+                contentUri != null -> retriever.setDataSource(context, contentUri)
+                else -> return null
+            }
+
+            val sampleTimes = longArrayOf(1_000_000L, 250_000L, 0L)
+            for (timeUs in sampleTimes) {
+                bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        timeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        720,
+                        720
+                    )
+                } else {
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+                if (bitmap != null) break
+            }
+
+            val finalBitmap = bitmap ?: return null
+            FileOutputStream(outFile).use { fos ->
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+                fos.flush()
+            }
+            return outFile.takeIf { it.exists() && it.length() > 0L }?.absolutePath
+        } catch (_: Exception) {
+            return null
+        } finally {
+            runCatching { bitmap?.recycle() }
+            runCatching { retriever.release() }
+        }
     }
 
     private fun computeUriSha256(context: Context, uri: Uri): String? {

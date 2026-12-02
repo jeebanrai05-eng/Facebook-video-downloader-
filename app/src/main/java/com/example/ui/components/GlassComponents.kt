@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -11,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,28 +54,40 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.core.FormatUtils
+import com.example.core.LocalMediaInspector
+import com.example.data.local.DownloadItemEntity
 import com.example.data.model.HdrFormat
 import com.example.data.model.InspectedMedia
 import com.example.data.model.QualityTier
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.MonoTelemetryStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun AmoledGlassCard(
@@ -595,6 +610,72 @@ fun SpecMetricTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+fun VideoPosterImage(
+    item: DownloadItemEntity,
+    contentDescription: String?,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var extractedBitmap by remember(item.id, item.thumbnailUrl, item.localFilePath) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+
+    val remoteThumbUrl = remember(item.thumbnailUrl) {
+        item.thumbnailUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+    }
+
+    LaunchedEffect(item.id, item.thumbnailUrl, item.localFilePath, item.mediaStoreUri) {
+        val bitmap = withContext(Dispatchers.IO) {
+            val localThumb = item.thumbnailUrl
+                ?.takeIf { !it.startsWith("http") && !it.startsWith("content://") }
+                ?.let { File(it) }
+                ?.takeIf { it.exists() && it.length() > 0L && it.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp") }
+            val thumbPath = localThumb?.absolutePath ?: LocalMediaInspector.extractAndSavePosterThumbnail(
+                context = context,
+                id = item.id,
+                localFilePath = item.localFilePath,
+                contentUri = item.mediaStoreUri?.let { Uri.parse(it) }
+            )
+            thumbPath?.let { path ->
+                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+            }
+        }
+        if (bitmap != null) {
+            extractedBitmap = bitmap
+        }
+    }
+
+    when {
+        extractedBitmap != null -> {
+            Image(
+                bitmap = extractedBitmap!!,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = modifier
+            )
+        }
+        remoteThumbUrl != null -> {
+            AsyncImage(
+                model = remoteThumbUrl,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = modifier
+            )
+        }
+        else -> {
+            Box(modifier = modifier, contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.VideoLibrary,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
         }
     }
 }

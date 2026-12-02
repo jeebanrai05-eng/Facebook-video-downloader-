@@ -5,11 +5,9 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.FacebookDownloaderApp
-import com.example.core.AppSigningInfo
 import com.example.core.DeviceCapabilitiesInspector
 import com.example.core.DeviceMediaCapabilities
 import com.example.core.LocalMediaInspector
-import com.example.core.SigningInfoInspector
 import com.example.data.local.DownloadItemEntity
 import com.example.data.model.InspectedMedia
 import com.example.data.model.VideoStreamInfo
@@ -21,11 +19,13 @@ import com.example.network.ExtractionResult
 import com.example.update.RemoteVersionInfo
 import com.example.update.UpdateCheckStage
 import com.example.update.UpdateCheckState
+import com.example.update.UpdateNotifier
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -64,7 +64,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val updateChecker = app.updateChecker
 
     val deviceCapabilities: DeviceMediaCapabilities = DeviceCapabilitiesInspector.inspect(application)
-    val signingInfo: AppSigningInfo = SigningInfoInspector.inspect(application)
 
     val activeQueue: StateFlow<List<DownloadItemEntity>> = repository.activeQueue
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -103,6 +102,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = updateChecker.autoDetectUpdates()
             if (result is UpdateCheckState.UpdateAvailable) {
                 _updateState.value = result
+                val lastNotified = preferencesRepository.settingsFlow.first().lastNotifiedUpdateTag
+                if (lastNotified != result.remote.tag &&
+                    UpdateNotifier.notifyUpdateAvailable(app, result.remote)
+                ) {
+                    preferencesRepository.setLastNotifiedUpdateTag(result.remote.tag)
+                }
             }
         }
     }
@@ -331,10 +336,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateCheckJob = viewModelScope.launch {
             _dismissedUpdateTag.value = null
             _updateState.value = UpdateCheckState.Checking(UpdateCheckStage.LOCATING_CHANNEL)
-            _updateState.value = updateChecker.autoDetectUpdates { stage ->
+            val result = updateChecker.autoDetectUpdates { stage ->
                 _updateState.value = UpdateCheckState.Checking(stage)
             }
+            _updateState.value = result
+            if (result is UpdateCheckState.UpdateAvailable) {
+                if (UpdateNotifier.notifyUpdateAvailable(app, result.remote)) {
+                    preferencesRepository.setLastNotifiedUpdateTag(result.remote.tag)
+                }
+            }
         }
+    }
+
+    fun notifyPendingUpdateIfPermitted() {
+        val available = _updateState.value as? UpdateCheckState.UpdateAvailable ?: return
+        viewModelScope.launch {
+            if (UpdateNotifier.notifyUpdateAvailable(app, available.remote)) {
+                preferencesRepository.setLastNotifiedUpdateTag(available.remote.tag)
+            }
+        }
+    }
+
+    fun reopenUpdatePrompt() {
+        _dismissedUpdateTag.value = null
     }
 
     fun dismissUpdateDialog(tag: String) {

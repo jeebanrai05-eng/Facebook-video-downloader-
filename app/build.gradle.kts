@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.facebookdownloader.pro"
     minSdk = 26
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.0.2"
+    versionCode = 4
+    versionName = "1.0.3"
 
     val releaseRepo = System.getenv("GITHUB_REPOSITORY")
       ?.takeIf { it.isNotBlank() && it.contains("/") }
