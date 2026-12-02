@@ -106,21 +106,8 @@ jobs:
           echo "aab_out=$AAB_OUT" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
 
-          python3 - <<PY
-          import json
-          with open("version.json", "r", encoding="utf-8") as f:
-              data = json.load(f)
-          repo = "${{ github.repository }}"
-          tag = "$TAG"
-          data["tag"] = tag
-          data["versionName"] = tag.lstrip("v")
-          data["apkName"] = "$APK_OUT"
-          data["sha256"] = "$APK_SHA256"
-          data["downloadUrl"] = f"https://github.com/{repo}/releases/download/{tag}/$APK_OUT"
-          data["releasePageUrl"] = f"https://github.com/{repo}/releases/tag/{tag}"
-          with open("version.json", "w", encoding="utf-8") as f:
-              json.dump(data, f, indent=2)
-          PY
+          export TAG APK_OUT APK_SHA256 REPO="${{ github.repository }}"
+          python3 -c 'import json, os; f=open("version.json","r",encoding="utf-8"); d=json.load(f); f.close(); repo=os.environ["REPO"]; tag=os.environ["TAG"]; apk=os.environ["APK_OUT"]; sha=os.environ["APK_SHA256"]; d.update({"tag":tag,"versionName":tag.lstrip("v"),"apkName":apk,"sha256":sha,"downloadUrl":f"https://github.com/{repo}/releases/download/{tag}/{apk}","releasePageUrl":f"https://github.com/{repo}/releases/tag/{tag}"}); f=open("version.json","w",encoding="utf-8"); json.dump(d,f,indent=2); f.close()'
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
