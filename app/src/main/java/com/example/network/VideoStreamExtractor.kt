@@ -649,13 +649,32 @@ class VideoStreamExtractor(
                 .build()
         }
 
+        fun extractSharedUrl(rawText: String): String? {
+            val urls = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+                .findAll(rawText)
+                .map { match ->
+                    match.value.trimEnd(',', '.', ')', ']', '>', '"', '\'', ';', '!')
+                }
+                .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                .toList()
+            if (urls.isNotEmpty()) {
+                return urls.firstOrNull { url ->
+                    url.contains("facebook.com", ignoreCase = true) ||
+                        url.contains("fb.watch", ignoreCase = true) ||
+                        url.contains("fb.me", ignoreCase = true)
+                } ?: urls.first()
+            }
+            return normalizeInputUrl(rawText)
+        }
+
         fun normalizeInputUrl(raw: String): String? {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return null
             val candidate = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
                 trimmed
             } else if (trimmed.contains("facebook.com", ignoreCase = true) ||
-                trimmed.contains("fb.watch", ignoreCase = true)
+                trimmed.contains("fb.watch", ignoreCase = true) ||
+                trimmed.contains("fb.me", ignoreCase = true)
             ) {
                 "https://$trimmed"
             } else {

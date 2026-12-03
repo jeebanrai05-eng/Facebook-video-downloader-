@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,14 +28,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HdrOn
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
@@ -53,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,12 +68,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import com.example.core.FormatUtils
 import com.example.data.local.DownloadItemEntity
 import com.example.data.model.QualityTier
@@ -86,7 +87,6 @@ import com.example.ui.theme.HdrGold
 import com.example.ui.theme.LocalAppColors
 import com.example.ui.theme.MonoTelemetryStyle
 import com.example.ui.theme.SpectrumViolet
-import java.io.File
 
 private enum class LibraryFilter(val label: String) {
     ALL("All"),
@@ -104,16 +104,20 @@ fun LibraryScreen(
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
     onRetry: (String) -> Unit,
-    onDelete: (String) -> Unit,
+    onCancelQueueItem: (String) -> Unit,
+    onDeletePermanently: (DownloadItemEntity) -> Unit,
     onPlay: (DownloadItemEntity) -> Unit,
     onTrim: (DownloadItemEntity) -> Unit,
+    onShareFacebook: (DownloadItemEntity) -> Unit,
+    onShareTikTok: (DownloadItemEntity) -> Unit,
+    onShareMore: (DownloadItemEntity) -> Unit,
     onPickDeviceVideo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val accents = LocalAppColors.current
     var inspectingItem by remember { mutableStateOf<DownloadItemEntity?>(null) }
+    var confirmingDeleteItem by remember { mutableStateOf<DownloadItemEntity?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
 
@@ -140,9 +144,7 @@ fun LibraryScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(scheme.background),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -234,7 +236,7 @@ fun LibraryScreen(
                     onPause = { onPause(item.id) },
                     onResume = { onResume(item.id) },
                     onRetry = { onRetry(item.id) },
-                    onCancel = { onDelete(item.id) }
+                    onCancel = { onCancelQueueItem(item.id) }
                 )
             }
         }
@@ -355,32 +357,55 @@ fun LibraryScreen(
                 onPlay = { onPlay(item) },
                 onTrim = { onTrim(item) },
                 onInspect = { inspectingItem = item },
-                onShare = {
-                    val shareUri = item.localFilePath?.let { path ->
-                        val f = File(path)
-                        if (f.exists()) {
-                            runCatching {
-                                FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    f
-                                )
-                            }.getOrNull()
-                        } else null
-                    } ?: item.mediaStoreUri?.let { Uri.parse(it) }
-
-                    if (shareUri != null) {
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = item.mimeType.ifBlank { "video/mp4" }
-                            putExtra(Intent.EXTRA_STREAM, shareUri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "Share Video"))
-                    }
-                },
-                onDelete = { onDelete(item.id) }
+                onShareFacebook = { onShareFacebook(item) },
+                onShareTikTok = { onShareTikTok(item) },
+                onShareMore = { onShareMore(item) },
+                onDelete = { confirmingDeleteItem = item }
             )
         }
+    }
+
+    confirmingDeleteItem?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmingDeleteItem = null },
+            containerColor = scheme.surface,
+            titleContentColor = scheme.onSurface,
+            textContentColor = scheme.onSurfaceVariant,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = accents.errorAccent,
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = { Text("Delete Video Permanently?") },
+            text = {
+                Text(
+                    "\"${target.title}\" will be permanently deleted from your Library, internal storage, and your phone's Gallery. You won't need to delete it separately from Gallery."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmingDeleteItem = null
+                        onDeletePermanently(target)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accents.errorAccent,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("confirm_permanent_delete_button")
+                ) {
+                    Text("Delete Forever")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDeleteItem = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     inspectingItem?.let { item ->
@@ -462,7 +487,9 @@ private fun CompletedVideoCard(
     onPlay: () -> Unit,
     onTrim: () -> Unit,
     onInspect: () -> Unit,
-    onShare: () -> Unit,
+    onShareFacebook: () -> Unit,
+    onShareTikTok: () -> Unit,
+    onShareMore: () -> Unit,
     onDelete: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -599,14 +626,115 @@ private fun CompletedVideoCard(
                 Text("Trim")
             }
 
-            IconButton(onClick = onInspect, modifier = Modifier.size(48.dp)) {
+            IconButton(
+                onClick = onInspect,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("inspect_video_button_${item.id}")
+            ) {
                 Icon(Icons.Default.Info, contentDescription = "Video metadata details", tint = scheme.onSurfaceVariant)
             }
-            IconButton(onClick = onShare, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Default.Share, contentDescription = "Share video", tint = scheme.onSurfaceVariant)
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("delete_video_button_${item.id}")
+            ) {
+                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete video permanently", tint = accents.errorAccent)
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete video", tint = accents.errorAccent)
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Direct Post Row: Facebook, TikTok & Share Sheet
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = onShareFacebook,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("post_facebook_button_${item.id}"),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFF1877F2).copy(alpha = if (accents.isDark) 0.22f else 0.10f),
+                border = BorderStroke(1.dp, Color(0xFF1877F2).copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Public,
+                        contentDescription = null,
+                        tint = if (accents.isDark) Color(0xFF60A5FA) else Color(0xFF1877F2),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Post Facebook",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (accents.isDark) Color(0xFF93C5FD) else Color(0xFF0E53C4),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onShareTikTok,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("post_tiktok_button_${item.id}"),
+                shape = RoundedCornerShape(12.dp),
+                color = if (accents.isDark) Color(0xFF261830) else Color(0xFF111827).copy(alpha = 0.06f),
+                border = BorderStroke(1.dp, if (accents.isDark) Color(0xFFFF2D55).copy(alpha = 0.55f) else Color(0xFF111827).copy(alpha = 0.22f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = null,
+                        tint = if (accents.isDark) Color(0xFFFF4D6D) else Color(0xFF111827),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Post TikTok",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (accents.isDark) Color.White else Color(0xFF111827),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onShareMore,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("share_more_button_${item.id}"),
+                shape = RoundedCornerShape(12.dp),
+                color = scheme.surfaceVariant,
+                border = BorderStroke(1.dp, accents.cardBorder)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = "Share via other apps",
+                        tint = scheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }

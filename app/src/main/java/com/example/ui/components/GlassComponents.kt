@@ -62,11 +62,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,6 +81,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.FormatUtils
 import com.example.core.LocalMediaInspector
@@ -90,6 +96,197 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
+fun WaveBackdropBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val accents = LocalAppColors.current
+    val scheme = MaterialTheme.colorScheme
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                if (accents.isDark) {
+                    Brush.verticalGradient(listOf(scheme.background, scheme.background))
+                } else {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFF6FAFF),
+                            Color(0xFFEDF4FF),
+                            Color(0xFFE3EEFF)
+                        )
+                    )
+                }
+            )
+    ) {
+        if (!accents.isDark) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+
+                // Soft upper-right highlight glow
+                drawCircle(
+                    color = Color(0x88FFFFFF),
+                    radius = w * 0.55f,
+                    center = Offset(w * 0.85f, h * 0.12f)
+                )
+
+                // Back layered wave near bottom
+                val wave1 = Path().apply {
+                    moveTo(0f, h * 0.74f)
+                    cubicTo(
+                        w * 0.28f, h * 0.67f,
+                        w * 0.58f, h * 0.80f,
+                        w, h * 0.69f
+                    )
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(path = wave1, color = Color(0x85D2E4FF))
+
+                // Foreground deeper sky-blue wave
+                val wave2 = Path().apply {
+                    moveTo(0f, h * 0.84f)
+                    cubicTo(
+                        w * 0.34f, h * 0.77f,
+                        w * 0.70f, h * 0.89f,
+                        w, h * 0.78f
+                    )
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(path = wave2, color = Color(0x99C4DCFF))
+            }
+        }
+        content()
+    }
+}
+
+@Composable
+fun BrandAppIconMark(modifier: Modifier = Modifier) {
+    Box(modifier = modifier.size(50.dp)) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFF2196FF), Color(0xFF0A66FF), Color(0xFF064BD0))
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "f",
+                color = Color.White,
+                fontSize = 31.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(21.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF0A66FF)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Download,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun HeroDownloadCubeIllustration(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.size(86.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val c = Offset(size.width * 0.52f, size.height * 0.52f)
+            drawCircle(
+                color = Color.White.copy(alpha = 0.14f),
+                radius = size.minDimension * 0.48f,
+                center = c,
+                style = Stroke(width = 1.6.dp.toPx())
+            )
+            drawCircle(
+                color = Color(0x558AE6FF),
+                radius = size.minDimension * 0.39f,
+                center = c,
+                style = Stroke(width = 2.dp.toPx())
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .rotate(-8f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF56B7FF),
+                            Color(0xFF1576FF),
+                            Color(0xFF0648C4)
+                        )
+                    )
+                )
+                .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(32.dp)) {
+                val stroke = 3.6.dp.toPx()
+                val w = size.width
+                val h = size.height
+
+                // Downward arrow shaft
+                drawLine(
+                    color = Color.White,
+                    start = Offset(w * 0.5f, h * 0.12f),
+                    end = Offset(w * 0.5f, h * 0.62f),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+                // Arrow chevron
+                val chevron = Path().apply {
+                    moveTo(w * 0.28f, h * 0.44f)
+                    lineTo(w * 0.5f, h * 0.66f)
+                    lineTo(w * 0.72f, h * 0.44f)
+                }
+                drawPath(
+                    path = chevron,
+                    color = Color.White,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                // Tray bracket
+                val tray = Path().apply {
+                    moveTo(w * 0.14f, h * 0.66f)
+                    lineTo(w * 0.14f, h * 0.86f)
+                    lineTo(w * 0.86f, h * 0.86f)
+                    lineTo(w * 0.86f, h * 0.66f)
+                }
+                drawPath(
+                    path = tray,
+                    color = Color.White,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun AmoledGlassCard(
     modifier: Modifier = Modifier,
     highlightAccent: Boolean = false,
@@ -99,13 +296,13 @@ fun AmoledGlassCard(
     val borderBrush = if (highlightAccent) {
         Brush.linearGradient(
             listOf(
-                accents.cyanAccent.copy(alpha = 0.72f),
-                accents.cobaltAccent.copy(alpha = 0.50f),
-                accents.violetAccent.copy(alpha = 0.60f)
+                accents.cyanAccent.copy(alpha = 0.62f),
+                accents.cobaltAccent.copy(alpha = 0.45f),
+                accents.violetAccent.copy(alpha = 0.45f)
             )
         )
     } else {
-        Brush.linearGradient(listOf(accents.cardBorder, accents.cardBorder.copy(alpha = 0.45f)))
+        Brush.linearGradient(listOf(accents.cardBorder, accents.cardBorder.copy(alpha = 0.55f)))
     }
 
     Surface(
@@ -114,8 +311,8 @@ fun AmoledGlassCard(
             .border(1.dp, borderBrush, RoundedCornerShape(22.dp)),
         shape = RoundedCornerShape(22.dp),
         color = accents.glassSurface,
-        tonalElevation = if (accents.isDark) 0.dp else 3.dp,
-        shadowElevation = if (accents.isDark) 0.dp else 3.dp
+        tonalElevation = if (accents.isDark) 0.dp else 1.dp,
+        shadowElevation = if (accents.isDark) 0.dp else 6.dp
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

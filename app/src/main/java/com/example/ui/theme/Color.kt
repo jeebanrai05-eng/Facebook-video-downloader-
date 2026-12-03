@@ -2,20 +2,22 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Light Mode Palette (Default)
-val LightCanvas = Color(0xFFF5F7FB)
+// Light Mode Palette (Default - Icy Sky & Royal Blue Studio)
+val LightCanvas = Color(0xFFF2F7FF)
 val LightSurface = Color(0xFFFFFFFF)
-val LightElevated = Color(0xFFEDF1F7)
-val LightGlass = Color(0xF2FFFFFF)
-val LightBorder = Color(0xFFDCE4F0)
-val LightDivider = Color(0xFFE6ECF5)
+val LightElevated = Color(0xFFEFF4FB)
+val LightGlass = Color(0xFAFFFFFF)
+val LightBorder = Color(0xFFD8E5F7)
+val LightDivider = Color(0xFFE4ECF7)
 
-val LightPrimary = Color(0xFF007EA7)
-val LightSecondary = Color(0xFF155EEF)
+val LightPrimary = Color(0xFF0A66FF)
+val LightSecondary = Color(0xFF1877F2)
 val LightTertiary = Color(0xFF6D28D9)
-val LightHdrAccent = Color(0xFFB45309)
+val LightHdrAccent = Color(0xFFD97706)
 val LightDolbyAccent = Color(0xFF9333EA)
-val LightSuccess = Color(0xFF059669)
+val LightSuccess = Color(0xFF0EAE6B)
+val LightMintSurface = Color(0xFFEAFAF2)
+val LightMintBorder = Color(0xFFBFEFD7)
 val LightError = Color(0xFFDC2626)
 val LightWarning = Color(0xFFD97706)
 

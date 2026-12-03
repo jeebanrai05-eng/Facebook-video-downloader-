@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -20,17 +22,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -45,6 +50,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -57,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -73,8 +80,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.local.DownloadItemEntity
 import com.example.data.model.DownloadStatus
+import com.example.network.VideoStreamExtractor
 import com.example.ui.MainViewModel
 import com.example.ui.components.UpdateReleaseSheet
+import com.example.ui.components.WaveBackdropBackground
 import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.DownloaderScreen
 import com.example.ui.screens.EditorScreen
@@ -169,11 +178,16 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(UpdateNotifier.EXTRA_OPEN_UPDATE_SHEET, false) == true) {
             openUpdateSheetSignal = true
         }
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        val action = intent?.action
+        if (action == Intent.ACTION_SEND &&
+            (intent.type == null || intent.type?.startsWith("text/") == true)
+        ) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                ?: intent.getStringExtra(Intent.EXTRA_HTML_TEXT)?.trim()
+                ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
             if (!sharedText.isNullOrBlank()) {
-                val urlMatch = Regex("""https?://\S+""").find(sharedText)?.value ?: sharedText
-                sharedUrlState = urlMatch
+                val extracted = VideoStreamExtractor.extractSharedUrl(sharedText) ?: sharedText
+                sharedUrlState = extracted
             }
         }
     }
@@ -210,6 +224,8 @@ private fun FacebookDownloaderRoot(
     val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
     val dismissedUpdateTag by viewModel.dismissedUpdateTag.collectAsStateWithLifecycle()
 
+    val pendingDeleteConsent by viewModel.pendingDeleteConsent.collectAsStateWithLifecycle()
+
     val snackbarHostState = remember { SnackbarHostState() }
     var manualUpdateSheetRemote by remember { mutableStateOf<RemoteVersionInfo?>(null) }
     var notificationsEnabled by remember { mutableStateOf(UpdateNotifier.hasNotificationPermission(context)) }
@@ -225,8 +241,23 @@ private fun FacebookDownloaderRoot(
         pendingInstallApkPath = null
     }
 
+    val deleteConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onDeleteConsentResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(pendingDeleteConsent) {
+        val sender = pendingDeleteConsent?.second ?: return@LaunchedEffect
+        deleteConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+    }
+
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
+            navController.navigate(AppRoutes.DOWNLOADER) {
+                popUpTo(AppRoutes.DOWNLOADER) { inclusive = false }
+                launchSingleTop = true
+            }
             viewModel.analyzeUrl(sharedUrl)
             onConsumeSharedUrl()
         }
@@ -338,8 +369,8 @@ private fun FacebookDownloaderRoot(
             NavTabItem(
                 route = AppRoutes.DIAGNOSTICS,
                 labelRes = R.string.nav_diagnostics,
-                selectedIcon = Icons.Filled.Memory,
-                unselectedIcon = Icons.Outlined.Memory,
+                selectedIcon = Icons.Filled.Settings,
+                unselectedIcon = Icons.Outlined.Settings,
                 testTag = "nav_tab_diagnostics"
             )
         )
@@ -359,114 +390,121 @@ private fun FacebookDownloaderRoot(
         }
     }
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(scheme.background),
-        containerColor = scheme.background,
-        contentWindowInsets = if (isPlayerScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        bottomBar = {
-            if (!useNavRail && !isPlayerScreen) {
-                NavigationBar(
-                    containerColor = scheme.surface,
-                    contentColor = scheme.onSurface
-                ) {
-                    tabs.forEach { tab ->
-                        val selected = currentRoute == tab.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { navigateTab(tab.route) },
-                            icon = {
-                                val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
-                                if (tab.route == AppRoutes.LIBRARY && activeDownloadCount > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge(containerColor = scheme.primary, contentColor = scheme.onPrimary) {
-                                                Text("$activeDownloadCount")
+    WaveBackdropBackground {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = if (isPlayerScreen) Color.Black else Color.Transparent,
+            contentWindowInsets = if (isPlayerScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (!useNavRail && !isPlayerScreen) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+                        color = scheme.surface,
+                        shadowElevation = if (accents.isDark) 0.dp else 12.dp,
+                        tonalElevation = if (accents.isDark) 0.dp else 2.dp
+                    ) {
+                        NavigationBar(
+                            containerColor = Color.Transparent,
+                            contentColor = scheme.onSurface,
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            tabs.forEach { tab ->
+                                val selected = currentRoute == tab.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTab(tab.route) },
+                                    icon = {
+                                        val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
+                                        if (tab.route == AppRoutes.LIBRARY && activeDownloadCount > 0) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge(containerColor = scheme.primary, contentColor = scheme.onPrimary) {
+                                                        Text("$activeDownloadCount")
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(icon, contentDescription = stringResource(tab.labelRes))
                                             }
+                                        } else {
+                                            Icon(icon, contentDescription = stringResource(tab.labelRes))
                                         }
-                                    ) {
-                                        Icon(icon, contentDescription = stringResource(tab.labelRes))
-                                    }
-                                } else {
-                                    Icon(icon, contentDescription = stringResource(tab.labelRes))
-                                }
-                            },
-                            label = { Text(stringResource(tab.labelRes), maxLines = 1) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = scheme.primary,
-                                selectedTextColor = scheme.primary,
-                                indicatorColor = scheme.primary.copy(alpha = 0.14f),
-                                unselectedIconColor = accents.textMuted,
-                                unselectedTextColor = accents.textMuted
-                            ),
-                            modifier = Modifier.testTag(tab.testTag)
-                        )
+                                    },
+                                    label = { Text(stringResource(tab.labelRes), maxLines = 1) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = scheme.primary,
+                                        selectedTextColor = scheme.primary,
+                                        indicatorColor = scheme.primary.copy(alpha = 0.12f),
+                                        unselectedIconColor = accents.textMuted,
+                                        unselectedTextColor = accents.textMuted
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scheme.background)
-                .padding(innerPadding)
-        ) {
-            if (useNavRail && !isPlayerScreen) {
-                NavigationRail(
-                    modifier = Modifier.fillMaxHeight(),
-                    containerColor = scheme.surface,
-                    contentColor = scheme.onSurface
-                ) {
-                    tabs.forEach { tab ->
-                        val selected = currentRoute == tab.route
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { navigateTab(tab.route) },
-                            icon = {
-                                val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
-                                if (tab.route == AppRoutes.LIBRARY && activeDownloadCount > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge(containerColor = scheme.primary, contentColor = scheme.onPrimary) {
-                                                Text("$activeDownloadCount")
-                                            }
-                                        }
-                                    ) {
-                                        Icon(icon, contentDescription = stringResource(tab.labelRes))
-                                    }
-                                } else {
-                                    Icon(icon, contentDescription = stringResource(tab.labelRes))
-                                }
-                            },
-                            label = { Text(stringResource(tab.labelRes), maxLines = 1) },
-                            colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = scheme.primary,
-                                selectedTextColor = scheme.primary,
-                                indicatorColor = scheme.surfaceVariant,
-                                unselectedIconColor = accents.textMuted,
-                                unselectedTextColor = accents.textMuted
-                            ),
-                            modifier = Modifier.testTag(tab.testTag)
-                        )
-                    }
-                }
-            }
-
-            Box(
+        ) { innerPadding ->
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(scheme.background),
-                contentAlignment = Alignment.TopCenter
+                    .fillMaxSize()
+                    .padding(innerPadding)
             ) {
-                val contentModifier = if (isPlayerScreen) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier.widthIn(max = 880.dp).fillMaxSize()
+                if (useNavRail && !isPlayerScreen) {
+                    NavigationRail(
+                        modifier = Modifier.fillMaxHeight(),
+                        containerColor = scheme.surface,
+                        contentColor = scheme.onSurface
+                    ) {
+                        tabs.forEach { tab ->
+                            val selected = currentRoute == tab.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTab(tab.route) },
+                                icon = {
+                                    val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
+                                    if (tab.route == AppRoutes.LIBRARY && activeDownloadCount > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(containerColor = scheme.primary, contentColor = scheme.onPrimary) {
+                                                    Text("$activeDownloadCount")
+                                                }
+                                            }
+                                        ) {
+                                            Icon(icon, contentDescription = stringResource(tab.labelRes))
+                                        }
+                                    } else {
+                                        Icon(icon, contentDescription = stringResource(tab.labelRes))
+                                    }
+                                },
+                                label = { Text(stringResource(tab.labelRes), maxLines = 1) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = scheme.primary,
+                                    selectedTextColor = scheme.primary,
+                                    indicatorColor = scheme.surfaceVariant,
+                                    unselectedIconColor = accents.textMuted,
+                                    unselectedTextColor = accents.textMuted
+                                ),
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
                 }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    val contentModifier = if (isPlayerScreen) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier.widthIn(max = 880.dp).fillMaxSize()
+                    }
 
                 NavHost(
                     navController = navController,
@@ -496,7 +534,8 @@ private fun FacebookDownloaderRoot(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                 )
                             },
-                            onNavigateToLibrary = { navigateTab(AppRoutes.LIBRARY) }
+                            onNavigateToLibrary = { navigateTab(AppRoutes.LIBRARY) },
+                            onOpenSettings = { navigateTab(AppRoutes.DIAGNOSTICS) }
                         )
                     }
 
@@ -508,7 +547,8 @@ private fun FacebookDownloaderRoot(
                             onPause = viewModel::pauseDownload,
                             onResume = viewModel::resumeDownload,
                             onRetry = viewModel::retryDownload,
-                            onDelete = viewModel::cancelOrDeleteItem,
+                            onCancelQueueItem = viewModel::cancelOrDeleteItem,
+                            onDeletePermanently = viewModel::requestPermanentDelete,
                             onPlay = { entity ->
                                 navController.navigate(AppRoutes.playerRoute(entity.id))
                             },
@@ -516,6 +556,9 @@ private fun FacebookDownloaderRoot(
                                 viewModel.loadVideoIntoEditor(entity)
                                 navigateTab(AppRoutes.EDITOR)
                             },
+                            onShareFacebook = viewModel::shareVideoToFacebook,
+                            onShareTikTok = viewModel::shareVideoToTikTok,
+                            onShareMore = viewModel::shareVideoViaSheet,
                             onPickDeviceVideo = {
                                 openPickedInEditor = false
                                 photoPickerLauncher.launch(
@@ -596,6 +639,7 @@ private fun FacebookDownloaderRoot(
                 }
             }
         }
+    }
     }
 
     val available = updateState as? UpdateCheckState.UpdateAvailable

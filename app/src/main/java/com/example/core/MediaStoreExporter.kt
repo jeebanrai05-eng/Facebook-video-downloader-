@@ -1,7 +1,9 @@
 package com.example.core
 
+import android.app.RecoverableSecurityException
 import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -10,6 +12,12 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+
+sealed class MediaDeleteResult {
+    data object Deleted : MediaDeleteResult()
+    data class RequiresUserConsent(val intentSender: IntentSender) : MediaDeleteResult()
+    data class Error(val message: String) : MediaDeleteResult()
+}
 
 object MediaStoreExporter {
 
@@ -58,6 +66,72 @@ object MediaStoreExporter {
                     sourceFile
                 )
             }.getOrNull()
+        }
+    }
+
+    /**
+     * Permanently deletes a video from internal app storage, cached poster thumbnails,
+     * and Android's shared Gallery MediaStore so the user never has to delete twice.
+     */
+    suspend fun deleteMediaFromDevice(
+        context: Context,
+        itemId: String,
+        localFilePath: String?,
+        partFilePath: String?,
+        mediaStoreUri: String?
+    ): MediaDeleteResult = withContext(Dispatchers.IO) {
+        // 1. Delete internal cached files and poster thumbnail first.
+        partFilePath?.let { path ->
+            runCatching { File(path).takeIf { it.exists() }?.delete() }
+        }
+        localFilePath?.let { path ->
+            runCatching { File(path).takeIf { it.exists() }?.delete() }
+        }
+        runCatching {
+            val thumb = File(File(context.filesDir, "thumbnails"), "$itemId.jpg")
+            if (thumb.exists()) thumb.delete()
+        }
+
+        // 2. Delete the shared MediaStore Gallery entry if it belongs to MediaStore.
+        val rawUri = mediaStoreUri?.takeIf { it.isNotBlank() } ?: return@withContext MediaDeleteResult.Deleted
+        val parsedUri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return@withContext MediaDeleteResult.Deleted
+
+        if (parsedUri.scheme != "content") {
+            return@withContext MediaDeleteResult.Deleted
+        }
+
+        // Android Photo Picker temporary grants cannot be deleted directly via ContentResolver.
+        val uriString = parsedUri.toString()
+        if (uriString.contains("media/picker", ignoreCase = true)) {
+            return@withContext MediaDeleteResult.Deleted
+        }
+
+        val resolver = context.contentResolver
+        return@withContext try {
+            resolver.delete(parsedUri, null, null)
+            MediaDeleteResult.Deleted
+        } catch (sec: SecurityException) {
+            val consentSender: IntentSender? = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                    runCatching {
+                        MediaStore.createDeleteRequest(resolver, listOf(parsedUri)).intentSender
+                    }.getOrNull()
+                }
+                Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> {
+                    (sec as? RecoverableSecurityException)?.userAction?.actionIntent?.intentSender
+                }
+                else -> null
+            }
+            if (consentSender != null) {
+                MediaDeleteResult.RequiresUserConsent(consentSender)
+            } else {
+                MediaDeleteResult.Error(sec.localizedMessage ?: "Permission required to delete Gallery file")
+            }
+        } catch (_: IllegalArgumentException) {
+            // Entry was already removed outside the app.
+            MediaDeleteResult.Deleted
+        } catch (err: Exception) {
+            MediaDeleteResult.Error(err.localizedMessage ?: "Failed to remove Gallery file")
         }
     }
 }

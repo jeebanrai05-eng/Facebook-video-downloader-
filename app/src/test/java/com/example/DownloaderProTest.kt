@@ -100,7 +100,8 @@ class DownloaderProTest {
         assertTrue(AppUpdateChecker.isUpdateAvailable(4, "1.0.3", 3, "1.0.2"))
         assertFalse(AppUpdateChecker.isUpdateAvailable(4, "1.0.3", 4, "1.0.3"))
         assertTrue(AppUpdateChecker.isUpdateAvailable(5, "1.0.4", 4, "1.0.3"))
-        assertFalse(AppUpdateChecker.isUpdateAvailable(5, "1.0.4", 5, "1.0.4"))
+        assertTrue(AppUpdateChecker.isUpdateAvailable(6, "1.0.5", 5, "1.0.4"))
+        assertFalse(AppUpdateChecker.isUpdateAvailable(6, "1.0.5", 6, "1.0.5"))
         assertTrue(AppUpdateChecker.isUpdateAvailable(0, "1.0.3", 3, "1.0.2"))
         assertFalse(AppUpdateChecker.isUpdateAvailable(2, "1.0.1", 3, "1.0.2"))
         assertTrue(AppUpdateChecker.compareSemver("v1.0.10", "v1.0.2") > 0)
@@ -121,6 +122,22 @@ class DownloaderProTest {
             VideoStreamExtractor.extractFacebookVideoId("https://www.facebook.com/creator/videos/555666777888/")
         )
         assertNull(VideoStreamExtractor.extractFacebookVideoId("https://fb.watch/abc123/"))
+    }
+
+    @Test
+    fun sharedUrlExtractionHandlesFacebookShareTextAndTrailingPunctuation() {
+        assertEquals(
+            "https://www.facebook.com/share/r/1AbCdEfGhI/",
+            VideoStreamExtractor.extractSharedUrl("Check out this reel! https://www.facebook.com/share/r/1AbCdEfGhI/,")
+        )
+        assertEquals(
+            "https://www.facebook.com/share/v/xyz98765/",
+            VideoStreamExtractor.extractSharedUrl("(https://www.facebook.com/share/v/xyz98765/)")
+        )
+        assertEquals(
+            "https://fb.watch/uVwXyZ123/",
+            VideoStreamExtractor.extractSharedUrl("Watch on Facebook https://fb.watch/uVwXyZ123/!")
+        )
     }
 
     @Test

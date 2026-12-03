@@ -95,7 +95,6 @@ fun EditorScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(scheme.background)
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)

@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.IntentSender
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,6 +9,10 @@ import com.example.FacebookDownloaderApp
 import com.example.core.DeviceCapabilitiesInspector
 import com.example.core.DeviceMediaCapabilities
 import com.example.core.LocalMediaInspector
+import com.example.core.MediaDeleteResult
+import com.example.core.SocialShareHelper
+import com.example.core.SocialShareOutcome
+import com.example.core.SocialShareTarget
 import com.example.data.local.DownloadItemEntity
 import com.example.data.model.InspectedMedia
 import com.example.data.model.VideoStreamInfo
@@ -97,6 +102,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _dismissedUpdateTag = MutableStateFlow<String?>(null)
     val dismissedUpdateTag: StateFlow<String?> = _dismissedUpdateTag.asStateFlow()
+
+    private val _pendingDeleteConsent = MutableStateFlow<Pair<String, IntentSender>?>(null)
+    val pendingDeleteConsent: StateFlow<Pair<String, IntentSender>?> = _pendingDeleteConsent.asStateFlow()
 
     private var analysisJob: Job? = null
     private var updateCheckJob: Job? = null
@@ -215,6 +223,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resumeDownload(id: String) = downloadEngine.resume(id)
     fun retryDownload(id: String) = downloadEngine.retry(id)
     fun cancelOrDeleteItem(id: String) = downloadEngine.cancelAndDelete(id)
+
+    fun requestPermanentDelete(item: DownloadItemEntity) {
+        viewModelScope.launch {
+            when (val result = downloadEngine.deleteItemPermanently(item.id)) {
+                is MediaDeleteResult.Deleted -> {
+                    _statusBanner.value = "Permanently deleted \"${item.title}\" from Library and device Gallery."
+                }
+                is MediaDeleteResult.RequiresUserConsent -> {
+                    _pendingDeleteConsent.value = item.id to result.intentSender
+                }
+                is MediaDeleteResult.Error -> {
+                    _statusBanner.value = result.message
+                }
+            }
+        }
+    }
+
+    fun onDeleteConsentResult(granted: Boolean) {
+        val pending = _pendingDeleteConsent.value ?: return
+        _pendingDeleteConsent.value = null
+        if (granted) {
+            viewModelScope.launch {
+                downloadEngine.completePendingDelete(pending.first)
+                _statusBanner.value = "Permanently deleted video from device storage and Gallery."
+            }
+        } else {
+            _statusBanner.value = "Gallery delete cancelled."
+        }
+    }
+
+    fun shareVideoToFacebook(item: DownloadItemEntity) = launchSocialShare(item, SocialShareTarget.FACEBOOK)
+
+    fun shareVideoToTikTok(item: DownloadItemEntity) = launchSocialShare(item, SocialShareTarget.TIKTOK)
+
+    fun shareVideoViaSheet(item: DownloadItemEntity) {
+        if (SocialShareHelper.shareViaSystemSheet(app, item) is SocialShareOutcome.Failed) {
+            _statusBanner.value = "Video file is no longer available on device."
+        }
+    }
+
+    private fun launchSocialShare(item: DownloadItemEntity, target: SocialShareTarget) {
+        when (val outcome = SocialShareHelper.shareToTargetApp(app, item, target)) {
+            is SocialShareOutcome.LaunchedDirect -> Unit
+            is SocialShareOutcome.LaunchedChooserFallback -> {
+                _statusBanner.value = "${outcome.missingAppName} app not found — choose an app to post."
+            }
+            is SocialShareOutcome.Failed -> {
+                _statusBanner.value = outcome.reason
+            }
+        }
+    }
 
     fun importLocalVideoUri(uri: Uri, openInEditor: Boolean = false) {
         viewModelScope.launch {

@@ -13,6 +13,7 @@ import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import com.example.core.FormatUtils
 import com.example.core.LocalMediaInspector
+import com.example.core.MediaDeleteResult
 import com.example.core.MediaStoreExporter
 import com.example.data.MediaRepository
 import com.example.data.local.DownloadItemEntity
@@ -182,12 +183,33 @@ class DownloadEngine(
         pausedByNetwork.remove(id)
         activeJobs.remove(id)?.cancel()
         scope.launch {
-            val item = repository.getById(id)
-            item?.partFilePath?.let { runCatching { File(it).delete() } }
-            item?.localFilePath?.let { runCatching { File(it).delete() } }
-            repository.deleteById(id)
+            deleteItemPermanently(id)
             scheduleNextQueuedItems()
         }
+    }
+
+    suspend fun deleteItemPermanently(id: String): MediaDeleteResult {
+        pausedByUser.remove(id)
+        pausedByNetwork.remove(id)
+        activeJobs.remove(id)?.cancel()
+
+        val item = repository.getById(id) ?: return MediaDeleteResult.Deleted
+        val result = MediaStoreExporter.deleteMediaFromDevice(
+            context = context,
+            itemId = item.id,
+            localFilePath = item.localFilePath,
+            partFilePath = item.partFilePath,
+            mediaStoreUri = item.mediaStoreUri
+        )
+        if (result is MediaDeleteResult.Deleted) {
+            repository.deleteById(id)
+        }
+        return result
+    }
+
+    suspend fun completePendingDelete(id: String) {
+        repository.deleteById(id)
+        scheduleNextQueuedItems()
     }
 
     private fun scheduleNextQueuedItems() {
